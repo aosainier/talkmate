@@ -45,6 +45,7 @@ uv run uvicorn app.main:app --reload
 - [x] 步骤 8：PostgreSQL 连接配置、知识片段基础表与连通性检查
 - [x] 步骤 9：文档读取与切分
 - [x] 步骤 10：百炼 Embedding 与 PostgreSQL JSONB 入库
+- [x] 步骤 11：Python 余弦相似度检索
 
 #### 步骤 8 本地验证
 
@@ -98,5 +99,13 @@ ORDER BY d.doc_id;
 ```
 
 `uv run pytest -rs` 使用假 Embedding。配置了本机 PostgreSQL 时，入库集成测试在独立的临时 schema 中运行，数据库不可达时会提示并跳过。
+
+#### 步骤 11 本地验证
+
+```bash
+uv run python scripts/search_knowledge.py "怎么避免冷场"
+```
+
+`search_knowledge()` 从 PostgreSQL 读取与当前 Embedding 模型和维度相同的片段，计算余弦相似度并返回前四条候选。默认采纳阈值为 `0.60`。在当前种子知识库中，三条相关测试问题的最佳分数约为 `0.69～0.72`，三条库外问题的最佳分数均低于 `0.50`。
 
 第二～第五阶段的开发交接说明见 [docs/HANDOFF-PHASE2-5.md](docs/HANDOFF-PHASE2-5.md)（交给其他 AI 助手逐步执行，每阶段完成后回炉复查）。

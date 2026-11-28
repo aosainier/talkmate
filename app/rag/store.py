@@ -1,7 +1,7 @@
-"""将知识文档切块并向量化，以文档为单位写入 PostgreSQL。"""
+"""管理知识文档入库，并在 Python 中按余弦相似度检索 PostgreSQL 向量。"""
 
 from dataclasses import dataclass
-from math import isfinite
+from math import fsum, hypot, isfinite
 from pathlib import Path
 
 import psycopg
@@ -10,8 +10,13 @@ from psycopg.types.json import Jsonb
 from app.core.config import get_settings
 from app.core.db import DatabaseNotConfiguredError, get_connection, init_db
 from app.rag.chunker import chunk_document
-from app.rag.embedder import EMBEDDING_DIMENSIONS, Embedder, EmbeddingError
+from app.rag.embedder import EMBEDDING_DIMENSIONS, Embedder, EmbeddingError, get_embedder
 from app.rag.loader import LoadedDocument, load_directory
+
+
+# 当前种子库中，三个已知主题的首位命中约 0.69～0.72，三个库外问题最高约 0.49。
+# 先用 0.60 作为采纳阈值，后续随知识库扩大再用更多样本校准。
+MIN_KNOWLEDGE_SCORE = 0.60
 
 
 @dataclass(frozen=True)
@@ -25,6 +30,71 @@ class IngestReport:
 
 class IngestError(RuntimeError):
     """知识库初始化、文档向量校验或写入失败。"""
+
+
+@dataclass(frozen=True)
+class SearchHit:
+    """一次语义检索命中的片段及其来源和余弦分数。"""
+
+    doc_id: str
+    title: str
+    category: str | None
+    chunk_index: int
+    content: str
+    score: float
+
+
+class KnowledgeSearchError(RuntimeError):
+    """数据库或向量服务故障导致无法判断知识库是否命中。"""
+
+
+def search_knowledge(query: str, top_k: int = 4) -> list[SearchHit]:
+    """对兼容当前模型的片段计算余弦分数，返回分数最高的 top_k 个。"""
+    query = query.strip()
+    if not query or top_k <= 0:
+        return []
+
+    try:
+        with get_connection() as connection:
+            candidates = connection.execute(
+                """
+                SELECT d.doc_id, d.title, d.category, c.chunk_index, c.content, c.embedding
+                FROM knowledge_chunks c JOIN knowledge_documents d ON c.document_pk = d.id
+                WHERE c.embed_model = %s AND c.dim = %s
+                """,
+                (get_settings().embedding_model, EMBEDDING_DIMENSIONS),
+            ).fetchall()
+    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
+        raise KnowledgeSearchError("无法读取本机沟通知识库。") from exc
+    if not candidates:
+        return []
+
+    try:
+        vectors = get_embedder().embed_texts([query])
+    except EmbeddingError as exc:
+        raise KnowledgeSearchError("无法生成查询向量。") from exc
+    query_vector = _unit_vector(vectors[0]) if len(vectors) == 1 else None
+    if query_vector is None:
+        raise KnowledgeSearchError("查询向量的维度或数值无效。")
+
+    hits = []
+    for doc_id, title, category, chunk_index, content, vector in candidates:
+        unit_vector = _unit_vector(vector)
+        if unit_vector is not None:
+            score = fsum(a * b for a, b in zip(query_vector, unit_vector))
+            hits.append(SearchHit(doc_id, title, category, chunk_index, content, score))
+    return sorted(hits, key=lambda hit: (-hit.score, hit.doc_id, hit.chunk_index))[:top_k]
+
+
+def _unit_vector(vector: object) -> list[float] | None:
+    if not isinstance(vector, list) or len(vector) != EMBEDDING_DIMENSIONS:
+        return None
+    if not all(type(value) in (float, int) and isfinite(value) for value in vector):
+        return None
+    magnitude = hypot(*vector)
+    if not isfinite(magnitude) or magnitude == 0:
+        return None
+    return [value / magnitude for value in vector]
 
 
 def ingest_directory(path: str | Path, embedder: Embedder) -> IngestReport:

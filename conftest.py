@@ -30,6 +30,7 @@ def fake_embedder(monkeypatch):
     """替换 Embedding 工厂及每个导入它的消费模块，避免测试触发真实请求。"""
     fake = FakeEmbedder()
     monkeypatch.setattr("app.rag.embedder.get_embedder", lambda: fake)
+    monkeypatch.setattr("app.rag.store.get_embedder", lambda: fake)
     monkeypatch.setattr("scripts.ingest_knowledge.get_embedder", lambda: fake)
     return fake
 
