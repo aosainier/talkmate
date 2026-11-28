@@ -28,22 +28,33 @@
 ```
 talkMate/
 ├── app/
-│   ├── main.py              # FastAPI 入口：/health + CORS + 挂载聊天路由
+│   ├── main.py              # FastAPI 入口：/health + CORS + 挂载聊天/Memory 路由
 │   ├── api/
-│   │   └── chat.py          # POST /api/chat、GET /api/chat/{thread_id}/history
+│   │   ├── chat.py          # POST /api/chat、GET /api/chat/{thread_id}/history（DB 事实源）
+│   │   └── memory.py        # Memory 候选提取、确认/拒绝/修改、已确认列表
 │   ├── core/
-│   │   ├── config.py        # Settings（pydantic-settings，.env 读取，SecretStr）
+│   │   ├── config.py        # Settings（.env 读取，SecretStr；database_url/tavily_api_key）
+│   │   ├── db.py            # PostgreSQL 连接 + init_db 建表（advisory lock，幂等）
 │   │   └── llm.py           # get_llm()：全项目唯一 LLM 客户端工厂（lru_cache 单例）
-│   └── agent/
-│       ├── state.py         # ChatState：messages(reducer 追加) + intent + next_action(覆盖)
-│       ├── intent.py        # 7 类意图、IntentResult、classify_intent（含兜底）
-│       ├── judgments.py     # 节点内小判断：信息充分性 / 情绪支持策略（含兜底）
-│       ├── nodes.py         # 意图节点、4 个工作流节点、兜底节点、路由函数
-│       ├── tools.py         # @tool 工具：query_communication_knowledge（占位）、get_current_time
-│       └── graph.py         # build_graph() + get_chat_graph()（进程级单例）
-├── tests/                   # 32 个离线测试，约 1 秒跑完
-├── conftest.py              # FakeLLM + make_graph / make_fake_llm fixtures
-├── scripts/try_llm.py       # 手动真实调用验证脚本
+│   ├── agent/
+│   │   ├── state.py         # ChatState：messages/intent/next_action + confirmed_memory
+│   │   ├── intent.py        # 7 类意图、IntentResult、classify_intent（含兜底）
+│   │   ├── judgments.py     # 节点内小判断：信息充分性 / 情绪支持策略（含兜底）
+│   │   ├── memory.py        # Memory 候选提取（证据须引用用户原话）+ interrupt 审核图
+│   │   ├── nodes.py         # 意图节点、4 个工作流节点、兜底节点、路由函数
+│   │   ├── tools.py         # RAG 知识查询 + Tavily 同主题兜底 + 缺口记录 + 时间
+│   │   └── graph.py         # build_graph() + get_chat_graph()（进程级单例）
+│   ├── chat/store.py        # 会话持久化（归属校验、revision 并发控制）
+│   ├── memory/store.py      # 用户 Memory 存取（按 user_id 隔离、修订历史）
+│   └── rag/
+│       ├── loader.py / chunker.py        # 文档读取与切分
+│       ├── embedder.py                   # 百炼 text-embedding-v3（分批≤10）
+│       ├── store.py                      # 入库（幂等）+ 向量检索 + 知识缺口
+│       └── web_search.py                 # Tavily REST 直连（未命中兜底）
+├── data/knowledge/          # 种子知识文档（3 篇 5 条，已入库）
+├── tests/                   # 82 个离线测试
+├── conftest.py              # FakeLLM/FakeEmbedder + 全部 patch 覆盖
+├── scripts/                 # ingest_knowledge / search_knowledge / list_gaps / try_llm
 └── .env.example             # 配置模板
 ```
 
@@ -59,8 +70,13 @@ START → intent ──┬─(问题解决)→ problem_check ─(信息不足:�
                  └─(分析/复盘/模拟)→ not_available → END  （固定文案，未开发）
 ```
 
-- 多轮记忆：`MemorySaver` checkpointer，按 `thread_id` 隔离（后续用户隔离基于此扩展）。
+- **会话事实源（重要，受控设计偏离）**：PostgreSQL 是唯一事实源。每轮请求流程：
+  从 `chat_messages` 读已提交历史 → 重建消息列表（含主题命中的已确认 Memory 注入
+  `confirmed_memory`）→ 用一次性 run_id 调图（工具循环仍走 checkpointer，用完即删）→
+  `append_turn` 校验归属和 revision 后落库。checkpointer 不再承载跨轮记忆。
 - 工具循环：模型返回 tool_calls → 条件边 → ToolNode 执行 → 结果回填 → 模型继续。
+  知识库未命中时由**程序**在 problem_solving 节点强制发起同主题外部搜索
+  （模型不能自由决定搜索任意内容，REQ-09 顺序由代码保证）。
 
 ### 0.4 必须遵守的开发纪律（含本项目踩坑记录，违反会被复查打回）
 
@@ -78,7 +94,17 @@ START → intent ──┬─(问题解决)→ problem_check ─(信息不足:�
 
 ---
 
-## 1. 需要用户先拍板的决策点（动手前逐条询问，不要擅自定）
+## 1. 决策点（D1~D4 已拍板，后续新决策仍须先问用户）
+
+- **D1（已定 c）**：不装 pgvector。embedding 存 JSONB，Python 端算余弦；表结构已按可迁移设计（`embed_model`/`dim` 列过滤）。
+- **D2（已定）**：Embedding 用百炼 `text-embedding-v3`（1024 维），复用现有端点与 key。
+- **D3（已定）**：外部搜索用 Tavily，httpx 直连 REST（未引入 SDK），key 在 `.env` 的 `TAVILY_API_KEY`。
+- **D4（已定）**：库名 `talkmate`，连接串在 `.env` 的 `DATABASE_URL`（SecretStr）。
+- **设计决策记录（2026-11-28 验收时确认）**：
+  1. 会话事实源 = PostgreSQL，checkpointer 仅作单轮工具循环暂存（认可，见 0.3）。
+  2. Memory 候选恢复 REQ-08 的"自动提取"：主触发点 = 会话结束复盘时（随步骤 17 实现）；
+     情绪倾诉会话不自动触发；同一会话版本去重（复用 find_proposal）；确认闸门不变；
+     现有手动提取接口保留并存。
 
 - **D1 pgvector 安装方案**：本机是 Windows 原生 PG19（无 Docker）。三选一：
   - (a) 找 pgvector 的 Windows 预编译包装进现有 PG19（有版本匹配风险）；
@@ -90,10 +116,12 @@ START → intent ──┬─(问题解决)→ problem_check ─(信息不足:�
 
 ---
 
-## 2. 第二阶段：RAG 与知识检索（步骤 8~14）
+## 2. 第二阶段：RAG 与知识检索（步骤 8~14）✅ 已完成并通过验收（2026-11-28）
 
 > 目标（说明书）：Agent 能检索内部知识库，判断检索结果相关性，不足时外部搜索，并记录知识缺口。
 > 外部搜索结果**不得未经审核直接入库**（REQ-09）。
+> 遗留小项：knowledge_gaps 的 source 值 "tavily" 建议改为语义化名称（如 web_fallback）；
+> 旧迁移表 knowledge_chunks_step8 可在二阶段收尾时删除。
 
 ### 步骤 8：PostgreSQL 接入
 
@@ -155,9 +183,14 @@ START → intent ──┬─(问题解决)→ problem_check ─(信息不足:�
 
 > 每步仍遵循"一次一步、先测后行"。这一阶段开始引入 `user_id` 概念，**所有用户数据必须按 user_id 隔离**（说明书约束 #8）。
 
-- **步骤 15 持久化会话**：建 `users`、`chat_sessions`、`chat_messages` 表；`/api/chat` 请求增加可选 `user_id`；消息落库（与 checkpointer 并存：checkpointer 供图用，DB 供历史与后续分析用）；history 接口改为读 DB 并校验归属。
-- **步骤 16 用户长期 Memory**：`user_memory` 表（status: candidate/confirmed/rejected，含修正历史字段）；新模块 `app/agent/memory.py` 定义候选观察的结构化提取；用 **LangGraph `interrupt()`** 实现"展示候选 → 用户确认 → 保存"（REQ-08 的确认机制），恢复用 `Command(resume=...)`；API 增加确认/拒绝/修改端点。用户不认可时按 REQ-08 询问原因并生成候选学习案例。
-- **步骤 17 聊天复盘**：新增意图"聊天复盘"的真实实现节点：标准复盘 5 项（REQ-03）；深度复盘（表达习惯/情绪变化/交流逻辑）；用户只要求总结内容时不做能力评价；复盘结果可存档。
+- **步骤 15 持久化会话** ✅ 已完成（实现为 DB 唯一事实源，见 0.3 设计决策记录）。
+- **步骤 16 用户长期 Memory** ✅ 已完成（含 interrupt 审核图、证据校验、修改→学习案例）。
+- **步骤 17 聊天复盘**（当前任务）：新增意图"聊天复盘"的真实实现节点：标准复盘 5 项（REQ-03）；
+  深度复盘（表达习惯/情绪变化/交流逻辑）；用户只要求总结内容时不做能力评价；复盘结果可存档。
+  **并实现 Memory 自动提取（决策记录第 2 条）**：
+  用户明确表示结束聊天 → 生成复盘 → 对该会话自动提取候选观察 → 与复盘一并展示 → 用户确认后保存。
+  护栏：情绪倾诉为主的会话不自动触发；同一会话版本去重（复用 find_proposal）；
+  复盘读历史一律从 DB（chat_messages）取，不从 checkpointer 取。
 - **步骤 18 沟通表现分析**：支持分析本会话记录或用户粘贴的外部聊天记录（REQ-04 全部规则：信息不足先问背景、坚持不补充则有限分析、区分客观行为与主观推测、以用户为主要分析对象、不臆测对方想法、**外部聊天原文不默认落库**——只存分析结论）。
 - **步骤 19 动态评分**：REQ-05 全部规则：默认不主动评分；单次/长期两种；每项给对话证据；说明评分标准与局限；**绝不评分人格/情商/个人价值**。
 - **步骤 20 模拟聊天练习**：REQ-06：预设场景 6 个 + 自定义场景（背景/角色/目标 → 生成模拟配置存 `simulations` 表）；沉浸模式（AI 扮演不打断）与教练模式（可暂停问建议）；结束触发场景化复盘。
