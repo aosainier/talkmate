@@ -68,12 +68,12 @@ Remove-Item Env:TALKMATE_TEST_LOCAL_POSTGRES
 
 #### 步骤 9 本地验证
 
-`load_documents()` 从 `data/knowledge/` 读取 UTF-8 的 `.md` 和 `.txt` 文件。文件开头可以加一段由 `---` 包围的元数据，`title: 标题` 和 `category: 分类` 各占一行。没有元数据时，标题采用文件名，分类留空。文档 ID 是相对于知识目录的路径。
+`load_directory()` 从 `data/knowledge/` 读取 UTF-8 的 `.md` 和 `.txt` 文件。文件开头可以加一段由 `---` 包围的元数据，`title: 标题` 和 `category: 分类` 各占一行。文档 ID 是去掉扩展名的文件名。省略整个元数据块时，标题采用文件名，分类留空。空的元数据块或正文会被记录并跳过。
 
-`chunk_text()` 识别 `#` 到 `######` 的标题，在同一节内优先于 300～500 字之间的段落边界切分。长段落按 500 字上限切分，相邻块回退 50 字，短节和尾块可以直接保留。读取和切分均使用 Python 标准库。
+`chunk_document()` 识别 `#` 到 `######` 的标题，在同一节内优先于 300～500 字之间的段落边界切分。长段落按 500 字上限切分，相邻块回退 50 字，短节和尾块可以直接保留。五条种子知识按主题归入三份文档。
 
 ```bash
-uv run python -c "from app.rag.loader import load_documents; from app.rag.chunker import chunk_text; doc = next(d for d in load_documents() if d.title == '冷场'); chunks = chunk_text(doc.content); print(doc.title, len(chunks)); print(chunks[0][:40]); print(chunks[-1][-40:])"
+uv run python -c "from app.rag.loader import load_directory; from app.rag.chunker import chunk_document; doc = load_directory()[0]; chunks = chunk_document(doc); print(doc.title, len(chunks)); print(chunks[0][:40]); print(chunks[-1][-40:])"
 uv run pytest tests/test_rag_loader.py tests/test_rag_chunker.py
 ```
 

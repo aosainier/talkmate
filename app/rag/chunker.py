@@ -4,9 +4,16 @@ import re
 from bisect import bisect_right
 from collections.abc import Iterator
 
+from app.rag.loader import LoadedDocument
+
 
 _HEADING = re.compile(r"(?m)(?=^ {0,3}#{1,6}[ \t]+)")
 _PARAGRAPH_BREAK = re.compile(r"\n[ \t]*\n")
+
+
+def chunk_document(doc: LoadedDocument) -> list[str]:
+    """将已加载文档的正文切成知识片段。"""
+    return chunk_text(doc.content)
 
 
 def chunk_text(text: str, *, chunk_size: int = 500, overlap: int = 50) -> list[str]:
