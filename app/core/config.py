@@ -1,7 +1,7 @@
 """全局配置模块。
 
 业务目的：
-- 把所有可配置项（LLM 供应商、密钥、模型名）集中到一处管理；
+- 把 LLM 和数据库的配置集中到一处管理；
 - 敏感信息只放在 .env 文件里，.env 已被 .gitignore 排除，不会进仓库；
 - 通过 LLM_PROVIDER 字段实现"模型替换接口"：换供应商只改 .env，不改代码。
 """
@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     # 是否走系统/环境代理（Windows 会把代理写进注册表，httpx 默认会读）。
     # 国内直连 DeepSeek/百炼不需要代理，默认 False；切 OpenAI 官方源时改 True。
     llm_use_system_proxy: bool = False
+
+    # PostgreSQL 连接串可能包含密码，只有实际连接时才解包。
+    database_url: SecretStr = SecretStr("")
 
     # ---- 应用 ----
     app_name: str = "TalkMate"

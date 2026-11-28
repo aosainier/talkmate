@@ -40,4 +40,30 @@ uv run uvicorn app.main:app --reload
 
 **第一阶段完成** ✅：用户可经 HTTP 与 TalkMate 多轮对话，Agent 按意图分流工作流。
 
+### 第二阶段：RAG 与知识检索
+
+- [x] 步骤 8：PostgreSQL 连接配置、知识片段基础表与连通性检查
+- [ ] 步骤 9：文档读取与切分
+
+#### 步骤 8 本地验证
+
+连接本机 PostgreSQL，在 `psql` 或 pgAdmin 的 SQL 工具中执行一次 `CREATE DATABASE talkmate;`。然后在项目的 `.env` 中填写 `DATABASE_URL`，格式见 `.env.example`。如果密码含有 `@`、`:` 等 URI 保留字符，填写前先做百分号编码。
+
+从项目根目录运行以下命令。连通性检查成功时打印 `OK`，`init_db()` 可重复运行。
+
+```bash
+uv run python -c "from app.core.db import check_connection; print(check_connection())"
+uv run python -c "from app.core.db import init_db; init_db()"
+```
+
+`get_connection()` 用 Psycopg 3 在数据库操作时建立连接，并在操作结束后关闭。`init_db()` 创建 `knowledge_chunks` 基础表，用文档 ID 和片段序号共同标识一条记录。Embedding 接入时再添加向量字段，FastAPI 启动和现有聊天流程无需数据库。
+
+`uv run pytest -rs` 默认运行离线测试。需要测试本机数据库时，在 PowerShell 中执行：
+
+```powershell
+$env:TALKMATE_TEST_LOCAL_POSTGRES = '1'
+uv run pytest tests/test_db.py -rs
+Remove-Item Env:TALKMATE_TEST_LOCAL_POSTGRES
+```
+
 第二～第五阶段的开发交接说明见 [docs/HANDOFF-PHASE2-5.md](docs/HANDOFF-PHASE2-5.md)（交给其他 AI 助手逐步执行，每阶段完成后回炉复查）。
