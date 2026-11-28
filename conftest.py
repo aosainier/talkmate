@@ -191,6 +191,7 @@ def make_fake_llm(monkeypatch):
         monkeypatch.setattr("app.agent.nodes.get_llm", lambda: fake)
         monkeypatch.setattr("app.agent.intent.get_llm", lambda: fake)
         monkeypatch.setattr("app.agent.judgments.get_llm", lambda: fake)
+        monkeypatch.setattr("app.agent.memory.get_llm", lambda: fake)
         return fake
 
     return _make

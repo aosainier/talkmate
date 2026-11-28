@@ -33,3 +33,5 @@ class ChatState(TypedDict):
     # 工作流节点的内部决策结果（如 "direct_answer" / "need_clarification" /
     # "emotion:pure_empathy"），用于调试追踪和后续节点参考；每轮覆盖。
     next_action: str | None
+    # API 仅装入本轮主题命中的已确认观察，供回复节点参考。
+    confirmed_memory: list[str]

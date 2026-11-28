@@ -130,7 +130,7 @@ uv run python scripts/list_gaps.py --limit 20
 ### 第三阶段：Memory 与业务功能
 
 - [x] 步骤 15：持久化会话与归属校验
-- [ ] 步骤 16：经用户确认的个人 Memory
+- [x] 步骤 16：经用户确认的个人 Memory
 - [ ] 步骤 17～23：复盘、分析、评分、模拟练习、跟进、成长轨迹与整体验收
 
 #### 步骤 15 本地验证
@@ -138,5 +138,16 @@ uv run python scripts/list_gaps.py --limit 20
 运行快速开始里的初始化命令，为现有数据库增加 `users`、`chat_sessions` 和 `chat_messages`。`POST /api/chat` 可以在请求体里传 `user_id`。例如发送 `{"thread_id":"demo-session-1","user_id":"demo-user","message":"你好"}` 后，使用 `GET /api/chat/demo-session-1/history?user_id=demo-user` 读取聊天记录。省略 `user_id` 可以继续使用匿名会话，读取时也省略它。会话首次保存时确定归属，后续归属不匹配的读写返回 `404`。当前 `user_id` 由客户端传入，仅作为本地 Demo 的会话归属标识。
 
 PostgreSQL 保存完整的用户提问与助手回复。LangGraph 检查点用于单轮中间状态，每轮会从已保存的历史恢复上下文。模型失败时返回 `502`，数据库不可用时返回 `503`。如果生成期间另一轮已更新同一个会话，后提交的请求返回 `409`，调用方可以重新发送该轮消息。进入聊天分析占位流程的输入会跳过保存。
+
+#### 步骤 16 本地验证
+
+运行快速开始里的初始化命令增加个人记忆表 `user_memory`。步骤 16 使用单独的审核入口，可以在 Swagger 的 `/docs` 中操作。先用 `user_id` 发起一段包含明确沟通反馈的聊天，例如「我习惯在主持会议前先列要点」。
+
+1. `POST /api/chat/{thread_id}/memory/candidates` 传 `{"user_id":"demo-user"}`。从这段会话提取一条候选，给出记录 `id`、`revision` 和审核提示。
+2. `POST /api/memory/{memory_id}/confirm` 传 `{"user_id":"demo-user","revision":0}`。`revision` 使用你刚看到的版本号。
+3. 如需拒绝，调用 `POST /api/memory/{memory_id}/reject`，可附上 `reason`。如需更正，调用 `POST /api/memory/{memory_id}/modify`，附上更新后的 `observation`，也可填写 `topic` 和 `reason`。更正后会生成一条待确认的个人学习案例，历史中保留原观察和反馈。
+4. `GET /api/memory/{memory_id}?user_id=demo-user` 读取当前草稿或审核状态。`GET /api/memory?user_id=demo-user` 查看已确认记录及修改历史。后续聊天再次明示相关主题时，会选用本人该主题最新的已确认观察。
+
+草稿和版本保存在 PostgreSQL。审核图用 `interrupt()` 产出确认提示，用 `Command(resume=...)` 接收用户决定。服务重启后可以从草稿重建暂停点。匿名会话适用于普通聊天。个人记忆使用当前 Demo 的 `user_id` 归属机制。
 
 第二～第五阶段的开发交接说明见 [docs/HANDOFF-PHASE2-5.md](docs/HANDOFF-PHASE2-5.md)。

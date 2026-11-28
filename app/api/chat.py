@@ -1,5 +1,6 @@
 """提供聊天和历史接口，以已提交的会话消息恢复多轮对话。"""
 
+import logging
 from contextlib import contextmanager
 from typing import Annotated
 from uuid import uuid4
@@ -17,8 +18,10 @@ from app.chat.store import (
     append_turn,
     read_history,
 )
+from app.memory.store import MemoryStorageUnavailable, relevant_observations
 
 router = APIRouter(prefix="/api", tags=["chat"])
+logger = logging.getLogger(__name__)
 _POSTGRES_TEXT = r"^[^\x00]+$"
 
 
@@ -79,6 +82,12 @@ def chat(req: ChatRequest) -> ChatResponse:
     """用已提交的聊天历史生成回复，随后保存完整的问答对。"""
     with _translate_storage_errors():
         snapshot = read_history(req.thread_id, req.user_id)
+    observations = []
+    if req.user_id is not None:
+        try:
+            observations = relevant_observations(req.user_id, req.message)
+        except MemoryStorageUnavailable:
+            logger.warning("本轮个人记忆读取失败。")
     messages = [
         HumanMessage(content=message.content) if message.role == "user" else AIMessage(content=message.content)
         for message in snapshot.messages
@@ -89,7 +98,7 @@ def chat(req: ChatRequest) -> ChatResponse:
     run_id = uuid4().hex
     config = {"configurable": {"thread_id": run_id}}
     try:
-        result = graph.invoke({"messages": messages}, config)
+        result = graph.invoke({"messages": messages, "confirmed_memory": observations}, config)
         last = result["messages"][-1]
         if not isinstance(last, AIMessage) or last.tool_calls:
             raise RuntimeError("图未生成可见的助手回复")

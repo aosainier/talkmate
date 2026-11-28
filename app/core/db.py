@@ -1,4 +1,4 @@
-"""管理 PostgreSQL 连接，初始化知识库和聊天会话表并检查数据库连通性。"""
+"""管理 PostgreSQL 连接，初始化知识库、会话和个人 Memory 表。"""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -28,7 +28,7 @@ def get_connection() -> Iterator[psycopg.Connection]:
 
 
 def init_db() -> None:
-    """创建知识库和聊天会话表，保留从步骤 8 升级时的旧表。"""
+    """创建项目表，保留从步骤 8 升级时的旧知识片段表。"""
     with get_connection() as connection:
         connection.execute("SELECT pg_advisory_xact_lock(%s)", (_SCHEMA_LOCK,))
         legacy_table = connection.execute(
@@ -120,6 +120,30 @@ def init_db() -> None:
             """
             CREATE INDEX IF NOT EXISTS chat_messages_thread_id_id
             ON chat_messages (thread_id, id)
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS user_memory (
+                id UUID PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+                thread_id TEXT NOT NULL REFERENCES chat_sessions (thread_id) ON DELETE CASCADE,
+                source_revision BIGINT NOT NULL CHECK (source_revision > 0),
+                topic TEXT NOT NULL,
+                observation TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'observation' CHECK (kind IN ('observation', 'learning_case')),
+                status TEXT NOT NULL DEFAULT 'candidate' CHECK (status IN ('candidate', 'confirmed', 'rejected')),
+                revision BIGINT NOT NULL DEFAULT 0 CHECK (revision >= 0),
+                revision_history JSONB NOT NULL DEFAULT '[]'::jsonb,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                UNIQUE (thread_id, source_revision)
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS user_memory_owner_updated
+            ON user_memory (user_id, updated_at DESC)
             """
         )
 

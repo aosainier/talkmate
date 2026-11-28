@@ -7,11 +7,13 @@ from app.agent.graph import build_graph
 from app.chat import store
 from app.core import db
 from app.main import create_app
+from app.memory import store as memory_store
 
 
 @pytest.fixture
 def chat_db(isolated_db, monkeypatch):
     monkeypatch.setattr(store, "get_connection", isolated_db)
+    monkeypatch.setattr(memory_store, "get_connection", isolated_db)
     db.init_db()
     return isolated_db
 
