@@ -11,14 +11,24 @@ from pydantic import BaseModel, Field
 
 from app.agent.graph import get_chat_graph
 from app.agent.intent import INTENT_CHAT_ANALYSIS
+from app.agent.memory import extract_observation
 from app.chat.store import (
     ChatStorageUnavailable,
     SessionChanged,
     SessionNotFound,
     append_turn,
+    list_reviews,
     read_history,
+    store_review,
 )
-from app.memory.store import MemoryStorageUnavailable, relevant_observations
+from app.memory.store import (
+    MemoryConflict,
+    MemoryNotFound,
+    MemoryStorageUnavailable,
+    create_proposal,
+    find_proposal,
+    relevant_observations,
+)
 
 router = APIRouter(prefix="/api", tags=["chat"])
 logger = logging.getLogger(__name__)
@@ -47,6 +57,8 @@ class ChatResponse(BaseModel):
     thread_id: str
     intent: str | None = None  # 识别出的意图（调试/前端展示用）
     next_action: str | None = None  # 工作流内部决策（调试用）
+    review: dict | None = None  # 聊天复盘（REQ-03），已存档时附带 id 与 created_at
+    memory_candidate: dict | None = None  # 复盘后自动提取的待确认观察（REQ-08）
 
 
 class HistoryMessage(BaseModel):
@@ -114,15 +126,87 @@ def chat(req: ChatRequest) -> ChatResponse:
 
     intent = result.get("intent")
     # 聊天分析入口可能包含用户粘贴的外部对话，暂不写入普通会话记录。
+    new_revision = snapshot.revision
     if intent != INTENT_CHAT_ANALYSIS:
         with _translate_storage_errors():
-            append_turn(req.thread_id, req.user_id, snapshot.revision, req.message, reply)
+            new_revision = append_turn(
+                req.thread_id, req.user_id, snapshot.revision, req.message, reply
+            )
+
+    review_payload = result.get("review")
+    memory_candidate = None
+    if review_payload is not None:
+        review_payload = _archive_review(req, new_revision, review_payload)
+        memory_candidate = _auto_extract_memory(
+            req, new_revision, review_payload, snapshot.messages
+        )
+
     return ChatResponse(
         reply=reply,
         thread_id=req.thread_id,
         intent=intent,
         next_action=result.get("next_action"),
+        review=review_payload,
+        memory_candidate=memory_candidate,
     )
+
+
+def _archive_review(req: ChatRequest, revision: int, review: dict) -> dict:
+    """把结构化复盘存档到会话名下；匿名会话不存档，失败不影响回复返回。"""
+    if req.user_id is None:
+        return review
+    try:
+        stored = store_review(req.thread_id, req.user_id, revision, review)
+        return {**review, "id": stored.id, "created_at": stored.created_at.isoformat()}
+    except Exception as exc:
+        cause = exc.__cause__ or exc
+        logger.warning(
+            "复盘存档失败（thread_id=%s, error=%s, sqlstate=%s）。",
+            req.thread_id,
+            type(cause).__name__,
+            getattr(cause, "sqlstate", None),
+        )
+        return review
+
+
+def _auto_extract_memory(
+    req: ChatRequest, revision: int, review: dict, history
+) -> dict | None:
+    """复盘后自动提取 Memory 候选（REQ-08；触发点见交接文档决策记录第 2 条）。
+
+    三条护栏：
+    - 匿名会话无法归属用户，不提取；
+    - 情绪倾诉为主的会话不提取（复盘结果 primarily_emotional）；
+    - 同一会话版本去重（find_proposal），不重复创建候选。
+    提取材料是本轮之前的已提交消息（snapshot.messages），
+    避免把复盘文本本身当作素材。失败只记日志，不影响复盘回复。
+    """
+    if req.user_id is None or review.get("primarily_emotional", False):
+        return None
+    try:
+        existing = find_proposal(req.user_id, req.thread_id, revision)
+        if existing is None:
+            observation = extract_observation(history)
+            if observation is None:
+                return None
+            existing = create_proposal(
+                req.user_id,
+                req.thread_id,
+                revision,
+                observation.topic,
+                observation.observation,
+            )
+        return {
+            "memory_id": str(existing.id),
+            "topic": existing.topic,
+            "observation": existing.observation,
+            "kind": existing.kind,
+            "status": existing.status,
+            "revision": existing.revision,
+        }
+    except (MemoryStorageUnavailable, MemoryConflict, MemoryNotFound) as exc:
+        logger.warning("自动提取候选观察失败：%s", exc)
+        return None
 
 
 @router.get("/chat/{thread_id}/history", response_model=HistoryResponse)
@@ -137,3 +221,35 @@ def history(
         thread_id=thread_id,
         messages=[HistoryMessage(role=message.role, content=message.content) for message in snapshot.messages],
     )
+
+
+class ReviewResponse(BaseModel):
+    id: int
+    thread_id: str
+    mode: str
+    focused_topic: str | None
+    summary: str
+    detail: dict
+    created_at: str
+
+
+@router.get("/chat/{thread_id}/reviews", response_model=list[ReviewResponse])
+def reviews(
+    thread_id: Annotated[str, Path(min_length=1, max_length=128, pattern=_POSTGRES_TEXT)],
+    user_id: Annotated[str | None, Query(min_length=1, max_length=128, pattern=_POSTGRES_TEXT)] = None,
+) -> list[ReviewResponse]:
+    """按会话与归属列出全部存档复盘，最新在前（REQ-03 存档的读取端）。"""
+    with _translate_storage_errors():
+        stored = list_reviews(thread_id, user_id)
+    return [
+        ReviewResponse(
+            id=review.id,
+            thread_id=review.thread_id,
+            mode=review.mode,
+            focused_topic=review.focused_topic,
+            summary=review.summary,
+            detail=review.detail,
+            created_at=review.created_at.isoformat(),
+        )
+        for review in stored
+    ]

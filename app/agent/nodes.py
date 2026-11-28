@@ -28,6 +28,7 @@ from app.agent.intent import (
     classify_intent,
 )
 from app.agent.judgments import judge_answerability, plan_emotional_support
+from app.agent.review import format_review, generate_chat_review
 from app.agent.state import ChatState
 from app.agent.tools import PS_TOOLS, web_fallback_request
 from app.core.llm import get_llm
@@ -161,10 +162,35 @@ def not_available_node(state: ChatState) -> dict:
     也是"确定性内容由程序控制"这一约束的直接体现。
     """
     text = (
-        "这个功能（聊天分析 / 聊天复盘 / 模拟练习）还在开发中，暂时用不了～\n"
+        "这个功能（聊天分析 / 模拟练习）还在开发中，暂时用不了～\n"
         "我们可以先继续正常聊天，或者直接告诉我你想解决的沟通问题。"
     )
     return {"messages": [AIMessage(content=text)], "next_action": "not_available"}
+
+
+def chat_review_node(state: ChatState) -> dict:
+    """聊天复盘工作流（REQ-03）：生成结构化复盘并渲染为聊天回复。
+
+    结构化结果同时写入 State.review，由 API 层负责存档（chat_reviews 表）
+    和触发 Memory 自动提取（见交接文档决策记录第 2 条）；
+    节点本身不碰数据库——数据的存档与授权始终由程序层控制。
+    历史材料不足时 generate_chat_review 返回 None，此处直接礼貌说明。
+    """
+    review = generate_chat_review(state["messages"])
+    if review is None:
+        return {
+            "messages": [
+                AIMessage(
+                    content="这次会话还没有足够的内容可以复盘。先多聊几句，再说「帮我复盘」吧。"
+                )
+            ],
+            "next_action": "review_skipped",
+        }
+    return {
+        "messages": [AIMessage(content=format_review(review))],
+        "review": review.model_dump(mode="json"),
+        "next_action": "chat_review",
+    }
 
 
 def route_by_intent(state: ChatState) -> str:

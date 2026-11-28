@@ -185,7 +185,7 @@ def test_two_definite_misses_record_one_gap(make_graph, fake_gap_recorder):
 
     assert result["messages"][2].artifact == {"status": "miss", "query": "罕见会议主题"}
     assert result["messages"][4].artifact == {"status": "miss"}
-    fake_gap_recorder.assert_called_once_with("罕见会议主题", source="tavily")
+    fake_gap_recorder.assert_called_once_with("罕见会议主题", source="web_fallback")
 
 
 def test_internal_search_outage_is_not_a_gap(make_graph, fake_gap_recorder, monkeypatch):

@@ -47,19 +47,19 @@ INTENT_SYSTEM_PROMPT = """你是 TalkMate 的意图识别模块。判断用户�
 - 情绪倾诉：宣泄情绪、寻求安慰
 - 普通交流：日常闲聊
 - 聊天分析：要求分析聊天记录或自己的沟通表现
-- 聊天复盘：要求总结、复盘一次聊天
+- 聊天复盘：要求总结、复盘一次聊天，或明确表示结束本次聊天（如"就聊到这吧"）
 - 模拟练习：要求开始模拟对话练习
 只依据用户消息本身判断，不要臆测用户没说出的需求。"""
 
-# 意图 -> 图节点名的映射（聊天分析/复盘/模拟练习在后续阶段尚未实现，统一进兜底节点；
-# 问题解决先进入 problem_check 判断节点，再决定澄清或生成）
+# 意图 -> 图节点名的映射（聊天分析/模拟练习在后续阶段尚未实现，统一进兜底节点；
+# 问题解决先进入 problem_check 判断节点，聊天复盘进入真实复盘节点）
 INTENT_TO_NODE = {
     INTENT_PROBLEM_SOLVING: "problem_check",
     INTENT_EXPLORE_GUIDE: "explore_guide",
     INTENT_EMOTIONAL: "emotional_sharing",
     INTENT_NORMAL: "normal_chat",
     INTENT_CHAT_ANALYSIS: "not_available",
-    INTENT_CHAT_REVIEW: "not_available",
+    INTENT_CHAT_REVIEW: "chat_review",
     INTENT_SIMULATION: "not_available",
 }
 

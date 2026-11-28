@@ -175,7 +175,11 @@ class _FakeStructured:
         err = self._parent.error_for(self._schema)
         if err is not None:
             raise err
-        return self._parent.structured_results.get(self._schema)
+        preset = self._parent.structured_results.get(self._schema)
+        # 列表形式支持多轮序列（如第一轮普通交流、第二轮聊天复盘），依次弹出
+        if isinstance(preset, list):
+            return preset.pop(0) if preset else None
+        return preset
 
 
 @pytest.fixture
@@ -192,6 +196,7 @@ def make_fake_llm(monkeypatch):
         monkeypatch.setattr("app.agent.intent.get_llm", lambda: fake)
         monkeypatch.setattr("app.agent.judgments.get_llm", lambda: fake)
         monkeypatch.setattr("app.agent.memory.get_llm", lambda: fake)
+        monkeypatch.setattr("app.agent.review.get_llm", lambda: fake)
         return fake
 
     return _make

@@ -1,9 +1,11 @@
-"""在 PostgreSQL 中读取会话快照，按归属和版本提交一轮聊天。"""
+"""在 PostgreSQL 中读取会话快照，按归属和版本提交一轮聊天，并管理复盘存档。"""
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from app.core.db import DatabaseNotConfiguredError, get_connection
 
@@ -71,8 +73,8 @@ def append_turn(
     expected_revision: int,
     user_message: str,
     assistant_message: str,
-) -> None:
-    """校验归属和会话版本后，在一个短事务内保存一问一答。"""
+) -> int:
+    """校验归属和会话版本后，在一个短事务内保存一问一答，返回新的会话版本号。"""
     try:
         with get_connection() as connection:
             if user_id is not None:
@@ -103,9 +105,90 @@ def append_turn(
                 """,
                 (thread_id, user_message, thread_id, assistant_message),
             )
-            connection.execute(
-                "UPDATE chat_sessions SET revision = revision + 1 WHERE thread_id = %s",
+            new_revision = connection.execute(
+                """
+                UPDATE chat_sessions SET revision = revision + 1
+                WHERE thread_id = %s RETURNING revision
+                """,
                 (thread_id,),
-            )
+            ).fetchone()
     except (DatabaseNotConfiguredError, psycopg.Error) as exc:
         raise ChatStorageUnavailable from exc
+    return new_revision[0]
+
+
+@dataclass(frozen=True)
+class StoredReview:
+    """一条已存档的聊天复盘。"""
+
+    id: int
+    thread_id: str
+    mode: str
+    focused_topic: str | None
+    summary: str
+    detail: dict
+    created_at: datetime
+
+
+def store_review(
+    thread_id: str,
+    user_id: str,
+    source_revision: int,
+    review: dict,
+) -> StoredReview:
+    """把结构化复盘存档到会话名下（REQ-03"复盘结果可存档"）。"""
+    try:
+        with get_connection() as connection:
+            owner = connection.execute(
+                "SELECT user_id FROM chat_sessions WHERE thread_id = %s",
+                (thread_id,),
+            ).fetchone()
+            if owner is None or owner[0] != user_id:
+                raise SessionNotFound
+            row = connection.execute(
+                """
+                INSERT INTO chat_reviews
+                    (thread_id, user_id, source_revision, mode, focused_topic, summary, detail)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                RETURNING id, thread_id, mode, focused_topic, summary, detail, created_at
+                """,
+                (
+                    thread_id,
+                    user_id,
+                    source_revision,
+                    review["mode"],
+                    review.get("focused_topic"),
+                    review["summary"],
+                    Jsonb(review),
+                ),
+            ).fetchone()
+    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
+        raise ChatStorageUnavailable from exc
+    return StoredReview(*row)
+
+
+def list_reviews(thread_id: str, user_id: str | None) -> list[StoredReview]:
+    """按归属列出会话的全部存档复盘，最新在前。
+
+    会话不存在时返回空列表；存在但归属不符时拒绝访问。
+    """
+    try:
+        with get_connection() as connection:
+            owner = connection.execute(
+                "SELECT user_id FROM chat_sessions WHERE thread_id = %s",
+                (thread_id,),
+            ).fetchone()
+            if owner is None:
+                return []
+            if owner[0] != user_id:
+                raise SessionNotFound
+            rows = connection.execute(
+                """
+                SELECT id, thread_id, mode, focused_topic, summary, detail, created_at
+                FROM chat_reviews WHERE thread_id = %s ORDER BY id DESC
+                """,
+                (thread_id,),
+            ).fetchall()
+    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
+        raise ChatStorageUnavailable from exc
+    return [StoredReview(*row) for row in rows]

@@ -101,14 +101,14 @@ def test_open_knowledge_gaps_are_written_and_deduplicated(knowledge_db):
     db.init_db()
     assert store.list_knowledge_gaps() == []
 
-    assert store.record_knowledge_gap("会议  字幕", source="tavily")
-    assert not store.record_knowledge_gap("会议 字幕", source="tavily")
+    assert store.record_knowledge_gap("会议  字幕", source="web_fallback")
+    assert not store.record_knowledge_gap("会议 字幕", source="web_fallback")
 
     original, = store.list_knowledge_gaps()
-    assert (original.question, original.source, original.status) == ("会议 字幕", "tavily", "open")
+    assert (original.question, original.source, original.status) == ("会议 字幕", "web_fallback", "open")
     with knowledge_db() as connection:
         connection.execute("UPDATE knowledge_gaps SET status = 'resolved' WHERE id = %s", (original.id,))
-    assert store.record_knowledge_gap("会议 字幕", source="tavily")
+    assert store.record_knowledge_gap("会议 字幕", source="web_fallback")
     assert [gap.status for gap in store.list_knowledge_gaps()] == ["open", "resolved"]
 
 
@@ -168,7 +168,8 @@ def test_ingest_rejects_wrong_dimensions_before_writing(tmp_path, monkeypatch):
     connect.assert_not_called()
 
 
-def test_init_db_preserves_step8_table(knowledge_db):
+def test_init_db_rebuilds_legacy_table_and_removes_backup(knowledge_db):
+    """二阶段验收决策：step8 旧结构重建为新表，备份表直接清理（数据可由种子重灌）。"""
     with knowledge_db() as connection:
         connection.execute(
             """
@@ -187,5 +188,7 @@ def test_init_db_preserves_step8_table(knowledge_db):
     db.init_db()
 
     with knowledge_db() as connection:
-        assert connection.execute("SELECT content FROM knowledge_chunks_step8").fetchall() == [("旧内容。",)]
+        assert connection.execute(
+            "SELECT to_regclass('knowledge_chunks_step8')"
+        ).fetchone()[0] is None
         assert connection.execute("SELECT embedding FROM knowledge_chunks").fetchall() == []

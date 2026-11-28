@@ -35,3 +35,5 @@ class ChatState(TypedDict):
     next_action: str | None
     # API 仅装入本轮主题命中的已确认观察，供回复节点参考。
     confirmed_memory: list[str]
+    # 聊天复盘节点写入的结构化复盘（REQ-03），API 层据此存档并触发自动提取；每轮覆盖。
+    review: dict | None

@@ -1,4 +1,4 @@
-"""管理 PostgreSQL 连接，初始化知识库、会话和个人 Memory 表。"""
+"""管理 PostgreSQL 连接，初始化知识库、会话、复盘和个人 Memory 表。"""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -42,6 +42,8 @@ def init_db() -> None:
         ).fetchone()
         if legacy_table and legacy_table[0]:
             connection.execute("ALTER TABLE knowledge_chunks RENAME TO knowledge_chunks_step8")
+        # 二阶段验收后清理：旧结构备份表不再需要（种子数据已在新表重建）。
+        connection.execute("DROP TABLE IF EXISTS knowledge_chunks_step8")
 
         connection.execute(
             """
@@ -144,6 +146,28 @@ def init_db() -> None:
             """
             CREATE INDEX IF NOT EXISTS user_memory_owner_updated
             ON user_memory (user_id, updated_at DESC)
+            """
+        )
+        # 聊天复盘存档（REQ-03"复盘结果可存档"）；detail 存结构化复盘全文。
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS chat_reviews (
+                id BIGSERIAL PRIMARY KEY,
+                thread_id TEXT NOT NULL REFERENCES chat_sessions(thread_id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                source_revision BIGINT NOT NULL,
+                mode TEXT NOT NULL CHECK (mode IN ('standard', 'deep', 'content_only', 'degraded')),
+                focused_topic TEXT,
+                summary TEXT NOT NULL,
+                detail JSONB NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS chat_reviews_thread_id_id
+            ON chat_reviews (thread_id, id)
             """
         )
 

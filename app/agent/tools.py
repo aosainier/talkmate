@@ -89,7 +89,7 @@ def search_web_resources(query: str, runtime: ToolRuntime) -> tuple[str, dict[st
     if not hits:
         if request[1] == "miss":
             try:
-                record_knowledge_gap(query, source="tavily")
+                record_knowledge_gap(query, source="web_fallback")
             except KnowledgeGapStoreError as exc:
                 logger.warning("知识缺口记录失败：%s", exc)
         return "公开搜索暂无可引用的相关结果。", {"status": "miss"}

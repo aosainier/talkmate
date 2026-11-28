@@ -18,7 +18,7 @@ from app.agent.intent import INTENT_NORMAL, IntentResult
 
 def test_graph_compiles_with_all_nodes():
     graph = build_graph()
-    expected = {"intent", "problem_check", "problem_solving", "ps_tools",
+    expected = {"intent", "chat_review", "problem_check", "problem_solving", "ps_tools",
                 "explore_guide", "emotional_sharing", "normal_chat", "not_available"}
     # graph.nodes 还包含框架内部的 __start__ 伪节点，用子集断言
     assert expected.issubset(graph.nodes.keys())

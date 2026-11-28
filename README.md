@@ -131,7 +131,8 @@ uv run python scripts/list_gaps.py --limit 20
 
 - [x] 步骤 15：持久化会话与归属校验
 - [x] 步骤 16：经用户确认的个人 Memory
-- [ ] 步骤 17～23：复盘、分析、评分、模拟练习、跟进、成长轨迹与整体验收
+- [x] 步骤 17：聊天复盘、存档与 Memory 自动提取
+- [ ] 步骤 18～23：分析、评分、模拟练习、跟进、成长轨迹与整体验收
 
 #### 步骤 15 本地验证
 
@@ -149,5 +150,9 @@ PostgreSQL 保存完整的用户提问与助手回复。LangGraph 检查点用�
 4. `GET /api/memory/{memory_id}?user_id=demo-user` 读取当前草稿或审核状态。`GET /api/memory?user_id=demo-user` 查看已确认记录及修改历史。后续聊天再次明示相关主题时，会选用本人该主题最新的已确认观察。
 
 草稿和版本保存在 PostgreSQL。审核图用 `interrupt()` 产出确认提示，用 `Command(resume=...)` 接收用户决定。服务重启后可以从草稿重建暂停点。匿名会话适用于普通聊天。个人记忆使用当前 Demo 的 `user_id` 归属机制。
+
+#### 步骤 17 本地验证
+
+用同一个 `thread_id` 和 `user_id` 完成一次聊天，再发「帮我复盘这次聊天」。`POST /api/chat` 返回结构化的 `review`，写入成功时包含 `id` 和 `created_at`。调用 `GET /api/chat/{thread_id}/reviews?user_id=demo-user`，应读回同一个 `id`。数据库里 `chat_reviews.source_revision` 对应复盘轮提交后的会话版本。符合条件时，响应也会带出待确认的 `memory_candidate`。
 
 第二～第五阶段的开发交接说明见 [docs/HANDOFF-PHASE2-5.md](docs/HANDOFF-PHASE2-5.md)。
