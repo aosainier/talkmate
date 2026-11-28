@@ -7,10 +7,23 @@
 4. 模型不请求工具时一步结束（循环零开销）。
 """
 
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.agent.intent import INTENT_PROBLEM_SOLVING, IntentResult
 from app.agent.tools import get_current_time, query_communication_knowledge
+from app.rag.store import MIN_KNOWLEDGE_SCORE, KnowledgeSearchError, SearchHit
+
+
+@pytest.fixture(autouse=True)
+def fixed_knowledge_search(monkeypatch):
+    """工具循环使用固定检索结果，不访问本机数据库或百炼。"""
+    def search(query):
+        if "冷场" in query:
+            return [SearchHit("opening", "开场与破冰", "沟通技巧", 1, "冷场时可提开放式问题。", 0.8)]
+        return [SearchHit("opening", "开场与破冰", "沟通技巧", 1, "低分片段", MIN_KNOWLEDGE_SCORE - 0.01)]
+
+    monkeypatch.setattr("app.agent.tools.search_knowledge", search)
 
 
 def _cfg(thread: str) -> dict:
@@ -57,6 +70,19 @@ def test_tool_query_knowledge_hit():
 def test_tool_query_knowledge_miss():
     result = query_communication_knowledge.invoke({"topic": "量子力学"})
     assert "暂无" in result
+    assert "低分片段" not in result
+
+
+def test_tool_query_knowledge_distinguishes_service_failure(monkeypatch):
+    def fail(query):
+        raise KnowledgeSearchError("无法读取本机沟通知识库。")
+
+    monkeypatch.setattr("app.agent.tools.search_knowledge", fail)
+    result = query_communication_knowledge.invoke(_tool_call_msg().tool_calls[0])
+
+    assert isinstance(result, ToolMessage)
+    assert "暂不可用" in result.content
+    assert result.artifact == {"status": "unavailable"}
 
 
 def test_tool_get_current_time():
@@ -85,6 +111,8 @@ def test_full_tool_loop(make_graph):
     tool_msg = result["messages"][2]
     assert isinstance(tool_msg, ToolMessage)
     assert "开放式问题" in tool_msg.content
+    assert "《开场与破冰》" in tool_msg.content
+    assert tool_msg.artifact == {"status": "hit"}
     assert result["messages"][-1].content == "最终回答：用开放式问题接住冷场。"
 
     # LLM 被调用两次；第二次调用时模型看到了工具结果（回填生效）
@@ -109,6 +137,7 @@ def test_tool_miss_still_completes_loop(make_graph):
 
     # 工具未命中返回明确的"暂无"提示，循环照常走完，图不炸
     assert "暂无" in result["messages"][2].content
+    assert result["messages"][2].artifact == {"status": "miss"}
     assert result["messages"][-1].content == "知识库没查到，我按通用经验回答。"
     assert len(fake.chat_inputs) == 2
 

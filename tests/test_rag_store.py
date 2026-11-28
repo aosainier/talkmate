@@ -122,6 +122,22 @@ def test_ingest_removes_old_tail_when_document_shrinks(knowledge_db, tmp_path, f
     assert [row[3] for row in _read_chunks(knowledge_db, "opening")] == ["只保留当前正文。"]
 
 
+def test_search_reads_actual_postgres_vectors(knowledge_db, tmp_path, fake_embedder):
+    (tmp_path / "opening.md").write_text("开场先谈共同话题。", encoding="utf-8")
+    (tmp_path / "listening.md").write_text("先回应对方的情绪。", encoding="utf-8")
+    store.ingest_directory(tmp_path, fake_embedder)
+    with knowledge_db() as connection:
+        connection.execute(
+            "UPDATE knowledge_chunks SET embed_model = 'old-model' WHERE content = %s",
+            ("先回应对方的情绪。",),
+        )
+
+    hits = store.search_knowledge("开场先谈共同话题。")
+
+    assert [hit.doc_id for hit in hits] == ["opening"]
+    assert hits[0].score == pytest.approx(1.0)
+
+
 def test_ingest_never_writes_if_a_later_embedding_batch_fails(tmp_path, monkeypatch, fake_embedder):
     (tmp_path / "opening.md").write_text("甲" * 5000, encoding="utf-8")
     client = Mock()
