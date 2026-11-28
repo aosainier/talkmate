@@ -19,6 +19,7 @@ Function Calling 循环：
 模型返回带 tool_calls 的消息 -> 条件边导向 ps_tools（ToolNode 真正执行工具）->
 工具结果作为 ToolMessage 回填 -> 无条件边回到 problem_solving 让模型继续 ->
 直到某次生成不再请求工具 -> END。
+本机知识不足时，problem_solving 先把一次外部搜索请求发回同一个 ps_tools 节点。
 循环的退出条件由模型决定（不再请求工具），边界由程序兜底
 （ToolNode 异常会转成错误 ToolMessage 回填，不会抛出中断图）。
 """

@@ -5,6 +5,7 @@
 # 共用的假模型在这里定义，测试期间替换真实客户端入口。
 
 from hashlib import shake_256
+from unittest.mock import Mock
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -33,6 +34,14 @@ def fake_embedder(monkeypatch):
     monkeypatch.setattr("app.rag.store.get_embedder", lambda: fake)
     monkeypatch.setattr("scripts.ingest_knowledge.get_embedder", lambda: fake)
     return fake
+
+
+@pytest.fixture(autouse=True)
+def fake_web_search(monkeypatch):
+    """工作流测试替换 Tavily 的消费入口，适配器本身单独用模拟 HTTP 测试。"""
+    search = Mock(return_value=[])
+    monkeypatch.setattr("app.agent.tools.search_web", search)
+    return search
 
 
 class FakeLLM:

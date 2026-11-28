@@ -15,9 +15,12 @@
 import logging
 from datetime import datetime
 
+from langchain_core.messages import AnyMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
+from langgraph.prebuilt import ToolRuntime
 
 from app.rag.store import MIN_KNOWLEDGE_SCORE, KnowledgeSearchError, search_knowledge
+from app.rag.web_search import WebSearchUnavailable, search_web
 
 logger = logging.getLogger(__name__)
 
@@ -37,11 +40,50 @@ def query_communication_knowledge(topic: str) -> tuple[str, dict[str, str]]:
         hits = [hit for hit in search_knowledge(cleaned) if hit.score >= MIN_KNOWLEDGE_SCORE]
     except KnowledgeSearchError as exc:
         logger.warning("沟通知识检索失败：%s", exc)
-        return "沟通知识库暂不可用。", {"status": "unavailable"}
+        return "沟通知识库暂不可用。", {"status": "unavailable", "query": cleaned}
 
     if not hits:
-        return f"知识库中暂无『{cleaned}』相关条目。", {"status": "miss"}
+        return f"知识库中暂无『{cleaned}』相关条目。", {"status": "miss", "query": cleaned}
     content = "\n\n".join(f"来源：《{hit.title}》\n{hit.content}" for hit in hits)
+    return content, {"status": "hit"}
+
+
+def web_fallback_request(messages: list[AnyMessage]) -> tuple[str, str] | None:
+    """从本轮工具记录确定待搜索的主题及内部检索状态。"""
+    fallback = None
+    for message in reversed(messages):
+        if isinstance(message, HumanMessage):
+            break
+        if not isinstance(message, ToolMessage) or not isinstance(message.artifact, dict):
+            continue
+        status = message.artifact.get("status")
+        if message.name == "search_web_resources" and status in {"hit", "miss", "unavailable"}:
+            return None
+        if message.name == "query_communication_knowledge":
+            if status == "hit":
+                return None
+            query = message.artifact.get("query")
+            if fallback is None and status in {"miss", "unavailable"} and isinstance(query, str):
+                fallback = (query, status)
+    return fallback
+
+
+@tool(response_format="content_and_artifact")
+def search_web_resources(query: str, runtime: ToolRuntime) -> tuple[str, dict[str, str]]:
+    """内部沟通知识不足时，搜索公开资料，返回可引用的标题、链接和摘要。"""
+    query = query.strip()
+    request = web_fallback_request(runtime.state["messages"])
+    if request is None or query != request[0]:
+        return "请先查本轮沟通知识库，公开搜索只用于同一主题的查询兜底。", {"status": "blocked"}
+
+    try:
+        hits = search_web(query, raise_unavailable=True)
+    except WebSearchUnavailable:
+        return "公开资料搜索暂不可用。", {"status": "unavailable"}
+    if not hits:
+        return "公开搜索暂无可引用的相关结果。", {"status": "miss"}
+
+    content = "\n\n".join(f"标题：{hit.title}\n来源：{hit.url}\n摘要：{hit.summary}" for hit in hits)
     return content, {"status": "hit"}
 
 
@@ -54,4 +96,4 @@ def get_current_time() -> str:
 
 
 # 问题解决工作流可用的工具集合（bind_tools 时传入）
-PS_TOOLS = [query_communication_knowledge, get_current_time]
+PS_TOOLS = [query_communication_knowledge, search_web_resources, get_current_time]

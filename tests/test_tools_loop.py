@@ -13,6 +13,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from app.agent.intent import INTENT_PROBLEM_SOLVING, IntentResult
 from app.agent.tools import get_current_time, query_communication_knowledge
 from app.rag.store import MIN_KNOWLEDGE_SCORE, KnowledgeSearchError, SearchHit
+from app.rag.web_search import WebSearchHit, WebSearchUnavailable
 
 
 @pytest.fixture(autouse=True)
@@ -82,7 +83,7 @@ def test_tool_query_knowledge_distinguishes_service_failure(monkeypatch):
 
     assert isinstance(result, ToolMessage)
     assert "暂不可用" in result.content
-    assert result.artifact == {"status": "unavailable"}
+    assert result.artifact == {"status": "unavailable", "query": "冷场"}
 
 
 def test_tool_get_current_time():
@@ -93,7 +94,7 @@ def test_tool_get_current_time():
 # ---------- 图中的工具循环 ----------
 
 
-def test_full_tool_loop(make_graph):
+def test_full_tool_loop(make_graph, fake_web_search):
     graph, fake = make_graph(
         structured=_ps_intent(),
         replies=[
@@ -120,26 +121,57 @@ def test_full_tool_loop(make_graph):
     second_call = fake.chat_inputs[-1]  # [System, Human, AI(tool_calls), Tool]
     assert len(second_call) == 4
     assert isinstance(second_call[3], ToolMessage)
+    fake_web_search.assert_not_called()
 
 
-def test_tool_miss_still_completes_loop(make_graph):
+def test_tool_miss_searches_web_before_final_answer(make_graph, fake_web_search):
+    fake_web_search.return_value = [WebSearchHit("公开指南", "https://example.org/guide", "先确认字幕需求。")]
     graph, fake = make_graph(
         structured=_ps_intent(),
         replies=[
-            _tool_call_msg(args={"topic": "量子力学"}),
-            AIMessage(content="知识库没查到，我按通用经验回答。"),
+            _tool_call_msg(args={"topic": "视频会议实时字幕"}),
+            AIMessage(content="可以参考 https://example.org/guide 。"),
         ]
     )
 
     result = graph.invoke(
-        {"messages": [HumanMessage(content="怎么聊量子力学")]}, _cfg("t1")
+        {"messages": [HumanMessage(content="视频会议实时字幕怎么安排？")]}, _cfg("t1")
     )
 
     # 工具未命中返回明确的"暂无"提示，循环照常走完，图不炸
     assert "暂无" in result["messages"][2].content
-    assert result["messages"][2].artifact == {"status": "miss"}
-    assert result["messages"][-1].content == "知识库没查到，我按通用经验回答。"
+    assert result["messages"][2].artifact == {"status": "miss", "query": "视频会议实时字幕"}
+    assert result["messages"][4].artifact == {"status": "hit"}
+    assert "https://example.org/guide" in result["messages"][4].content
+    assert "https://example.org/guide" in result["messages"][-1].content
+    fake_web_search.assert_called_once_with("视频会议实时字幕", raise_unavailable=True)
     assert len(fake.chat_inputs) == 2
+
+
+def test_model_cannot_search_web_before_internal_lookup(make_graph, fake_web_search):
+    graph, _ = make_graph(
+        structured=_ps_intent(),
+        replies=[
+            _tool_call_msg("search_web_resources", {"query": "普通沟通话题"}),
+            AIMessage(content="通用建议。"),
+        ],
+    )
+    result = graph.invoke({"messages": [HumanMessage(content="沟通问题")]}, _cfg("t1"))
+
+    assert result["messages"][2].artifact == {"status": "blocked"}
+    fake_web_search.assert_not_called()
+
+
+def test_web_outage_returns_control_to_the_model(make_graph, fake_web_search):
+    fake_web_search.side_effect = WebSearchUnavailable("搜索暂不可用")
+    graph, _ = make_graph(
+        structured=_ps_intent(),
+        replies=[_tool_call_msg(args={"topic": "字幕设置"}), AIMessage(content="这是通用建议。")],
+    )
+    result = graph.invoke({"messages": [HumanMessage(content="会议字幕怎么设置？")]}, _cfg("t1"))
+
+    assert result["messages"][4].artifact == {"status": "unavailable"}
+    assert result["messages"][-1].content == "这是通用建议。"
 
 
 def test_no_tool_call_ends_immediately(make_graph):

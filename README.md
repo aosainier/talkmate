@@ -47,6 +47,7 @@ uv run uvicorn app.main:app --reload
 - [x] 步骤 10：百炼 Embedding 与 PostgreSQL JSONB 入库
 - [x] 步骤 11：Python 余弦相似度检索
 - [x] 步骤 12：沟通知识工具接入 RAG 与相关性筛选
+- [x] 步骤 13：知识不足时搜索 Tavily 公开资料
 
 #### 步骤 8 本地验证
 
@@ -110,5 +111,9 @@ uv run python scripts/search_knowledge.py "怎么避免冷场"
 `search_knowledge()` 从 PostgreSQL 读取与当前 Embedding 模型和维度相同的片段，计算余弦相似度并返回前四条候选。默认采纳阈值为 `0.60`。在当前种子知识库中，三条相关测试问题的最佳分数约为 `0.69～0.72`，三条库外问题的最佳分数均低于 `0.50`。
 
 步骤 12 将检索接入 `query_communication_knowledge` 工具。相关片段附上知识文档标题，低分候选得到「暂无相关条目」提示，数据库或向量服务故障得到「知识库暂不可用」提示。
+
+#### 步骤 13 本地验证
+
+在 `.env` 填入 `TAVILY_API_KEY`，启动服务后可问「线上会议中有哪些无障碍沟通做法？请给出处」。`problem_solving` 检查本轮内部检索结果，知识不足时通过现有的 `ps_tools` 节点调用一次 `search_web_resources`。工具返回标题、来源链接和摘要，模型根据实际资料回答。超时或缺少配置时会回填服务不可用的提示。
 
 第二～第五阶段的开发交接说明见 [docs/HANDOFF-PHASE2-5.md](docs/HANDOFF-PHASE2-5.md)（交给其他 AI 助手逐步执行，每阶段完成后回炉复查）。
