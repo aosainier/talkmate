@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     # 国内直连 DeepSeek/百炼不需要代理，默认 False；切 OpenAI 官方源时改 True。
     llm_use_system_proxy: bool = False
 
+    # 百炼向量模型复用当前供应商的兼容端点和 API Key。
+    embedding_model: str = "text-embedding-v3"
+
     # PostgreSQL 连接串可能包含密码，只有实际连接时才解包。
     database_url: SecretStr = SecretStr("")
 

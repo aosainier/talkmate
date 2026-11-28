@@ -2,14 +2,36 @@
 # 并把该文件所在目录（项目根）加入 sys.path，
 # 这样测试里才能 `from app.main import app`。
 #
-# conftest 也适合放跨测试文件共享的工具：FakeLLM 和 make_graph fixture
-# 被多个测试文件共同使用。
+# 共用的假模型在这里定义，测试期间替换真实客户端入口。
+
+from hashlib import shake_256
 
 import pytest
 from langchain_core.messages import AIMessage
 
 from app.agent.graph import build_graph
 from app.agent.intent import INTENT_NORMAL, IntentResult
+from app.rag.embedder import EMBEDDING_DIMENSIONS
+
+
+class FakeEmbedder:
+    """用文本哈希生成确定性的 1024 维单位向量，全程离线。"""
+
+    def embed_texts(self, texts: list[str]) -> list[list[float]]:
+        vectors = []
+        for text in texts:
+            digest = shake_256(text.encode("utf-8")).digest(EMBEDDING_DIMENSIONS)
+            vectors.append([1 / 32 if byte & 1 else -1 / 32 for byte in digest])
+        return vectors
+
+
+@pytest.fixture(autouse=True)
+def fake_embedder(monkeypatch):
+    """替换 Embedding 工厂及每个导入它的消费模块，避免测试触发真实请求。"""
+    fake = FakeEmbedder()
+    monkeypatch.setattr("app.rag.embedder.get_embedder", lambda: fake)
+    monkeypatch.setattr("scripts.ingest_knowledge.get_embedder", lambda: fake)
+    return fake
 
 
 class FakeLLM:

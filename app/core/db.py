@@ -1,4 +1,4 @@
-"""管理 PostgreSQL 连接，为后续知识库提供基础表和独立的连通性检查。"""
+"""管理 PostgreSQL 连接，初始化知识库表并检查数据库连通性。"""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -6,6 +6,10 @@ from contextlib import contextmanager
 import psycopg
 
 from app.core.config import get_settings
+
+
+# 串行化 TalkMate 的建表和旧表升级，避免并发入库同时修改表结构。
+_KNOWLEDGE_SCHEMA_LOCK = 4_841_097_685_522_120_014
 
 
 class DatabaseNotConfiguredError(RuntimeError):
@@ -24,16 +28,44 @@ def get_connection() -> Iterator[psycopg.Connection]:
 
 
 def init_db() -> None:
-    """初始化知识片段基础表，向量字段在接入 Embedding 时再添加。"""
+    """创建知识文档和向量片段表，保留从步骤 8 升级时的旧表。"""
     with get_connection() as connection:
+        connection.execute("SELECT pg_advisory_xact_lock(%s)", (_KNOWLEDGE_SCHEMA_LOCK,))
+        legacy_table = connection.execute(
+            """
+            SELECT EXISTS (
+                SELECT 1 FROM pg_attribute
+                WHERE attrelid = to_regclass('knowledge_chunks')
+                  AND attname = 'document_id' AND NOT attisdropped
+            )
+            """
+        ).fetchone()
+        if legacy_table and legacy_table[0]:
+            connection.execute("ALTER TABLE knowledge_chunks RENAME TO knowledge_chunks_step8")
+
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS knowledge_documents (
+                id SERIAL PRIMARY KEY,
+                doc_id TEXT UNIQUE NOT NULL,
+                title TEXT NOT NULL,
+                category TEXT,
+                created_at TIMESTAMPTZ DEFAULT now()
+            )
+            """
+        )
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS knowledge_chunks (
-                document_id TEXT NOT NULL,
-                chunk_index INTEGER NOT NULL CHECK (chunk_index >= 0),
+                id SERIAL PRIMARY KEY,
+                document_pk INTEGER NOT NULL REFERENCES knowledge_documents(id) ON DELETE CASCADE,
+                chunk_index INTEGER NOT NULL,
                 content TEXT NOT NULL,
-                metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
-                PRIMARY KEY (document_id, chunk_index)
+                embedding JSONB NOT NULL,
+                dim INTEGER NOT NULL,
+                embed_model TEXT NOT NULL,
+                created_at TIMESTAMPTZ DEFAULT now(),
+                UNIQUE (document_pk, chunk_index)
             )
             """
         )

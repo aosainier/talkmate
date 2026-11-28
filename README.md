@@ -44,6 +44,7 @@ uv run uvicorn app.main:app --reload
 
 - [x] 步骤 8：PostgreSQL 连接配置、知识片段基础表与连通性检查
 - [x] 步骤 9：文档读取与切分
+- [x] 步骤 10：百炼 Embedding 与 PostgreSQL JSONB 入库
 
 #### 步骤 8 本地验证
 
@@ -56,7 +57,7 @@ uv run python -c "from app.core.db import check_connection; print(check_connecti
 uv run python -c "from app.core.db import init_db; init_db()"
 ```
 
-`get_connection()` 用 Psycopg 3 在数据库操作时建立连接，并在操作结束后关闭。`init_db()` 创建 `knowledge_chunks` 基础表，用文档 ID 和片段序号共同标识一条记录。Embedding 接入时再添加向量字段，FastAPI 启动和现有聊天流程无需数据库。
+`get_connection()` 用 Psycopg 3 在数据库操作时建立连接，并在操作结束后关闭。`init_db()` 已随步骤 10 更新为创建 `knowledge_documents` 和 `knowledge_chunks`。如果库里有步骤 8 的基础片段表，初始化会将其另存为 `knowledge_chunks_step8`。FastAPI 启动和现有聊天流程无需数据库。
 
 `uv run pytest -rs` 默认运行离线测试。需要测试本机数据库时，在 PowerShell 中执行：
 
@@ -76,5 +77,26 @@ Remove-Item Env:TALKMATE_TEST_LOCAL_POSTGRES
 uv run python -c "from app.rag.loader import load_directory; from app.rag.chunker import chunk_document; doc = load_directory()[0]; chunks = chunk_document(doc); print(doc.title, len(chunks)); print(chunks[0][:40]); print(chunks[-1][-40:])"
 uv run pytest tests/test_rag_loader.py tests/test_rag_chunker.py
 ```
+
+#### 步骤 10 本地验证
+
+默认使用百炼 `text-embedding-v3`（1024 维），复用当前百炼端点与 API Key。可以通过 `.env` 的 `EMBEDDING_MODEL` 配置模型名，所用模型需支持 1024 维输出。入库逐篇处理，每批向百炼发送最多 10 条文本。确认一篇文档的向量齐全且维度正确后，才开启写入事务。
+
+从项目根目录手动执行以下命令，会调用真实百炼 API，可能产生用量费用。
+
+```bash
+uv run python scripts/ingest_knowledge.py
+```
+
+默认读取 `data/knowledge/`。三份种子文档应写入五个片段，向量以 `JSONB` 保存，并记录 `dim` 和 `embed_model`。重跑会按文档 ID 和片段序号覆盖当前内容，同一文档缩短时会清理旧尾块。
+
+```sql
+SELECT d.doc_id, count(*) AS chunks, c.dim, c.embed_model
+FROM knowledge_documents d JOIN knowledge_chunks c ON c.document_pk = d.id
+GROUP BY d.doc_id, c.dim, c.embed_model
+ORDER BY d.doc_id;
+```
+
+`uv run pytest -rs` 使用假 Embedding。配置了本机 PostgreSQL 时，入库集成测试在独立的临时 schema 中运行，数据库不可达时会提示并跳过。
 
 第二～第五阶段的开发交接说明见 [docs/HANDOFF-PHASE2-5.md](docs/HANDOFF-PHASE2-5.md)（交给其他 AI 助手逐步执行，每阶段完成后回炉复查）。
