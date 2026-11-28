@@ -1,0 +1,170 @@
+"""Agent 的节点（Node）集合。
+
+节点统一形态：输入当前 State，返回对 State 的增量更新（dict）。
+
+第 5 步升级：工作流节点内部拥有"小决策"（judgments.py 的结构化判断），
+不再只是"换个提示词的聊天"：
+- problem_solving_node   先判断信息是否充分 -> 直接回答 / 只回澄清问题
+- emotional_sharing_node 先判断支持策略     -> 纯共情 / 共情+轻建议
+- explore_guide_node     提问策略提示词（一次一问、围绕场景）
+- normal_chat_node       朋友式闲聊提示词（明确求助才给建议）
+
+route_by_intent 是条件边的路由函数：读 State.intent -> 返回意图值，
+"意图 -> 节点"的映射由 graph.py 的 path_map 承担。
+"""
+
+from langchain_core.messages import AIMessage, SystemMessage
+from langgraph.graph import END as END_REF  # 路由函数返回值用的结束标记
+
+from app.agent.intent import (
+    INTENT_EMOTIONAL,
+    INTENT_EXPLORE_GUIDE,
+    INTENT_NORMAL,
+    INTENT_PROBLEM_SOLVING,
+    INTENT_TO_NODE,
+    classify_intent,
+)
+from app.agent.judgments import judge_answerability, plan_emotional_support
+from app.agent.state import ChatState
+from app.agent.tools import PS_TOOLS
+from app.core.llm import get_llm
+
+# ---- 问题解决：带工具的生成提示词（REQ-07 措辞约束已写入） ----
+_PROBLEM_PROMPT = """你是 TalkMate 沟通教练。用户提出了一个沟通相关的具体问题，请给出具体、有用的回答：
+1) 可以调用工具 query_communication_knowledge 查询内置沟通知识条目（话题具体时优先查询）；
+   查询不到相关条目时，基于你自己的沟通知识回答，并说明这是通用建议；
+2) 建议要可操作，并说清楚"为什么这样做"；如果建议依赖特定情境，明确说明这一局限；
+3) 措辞温和自然：不刻意夸奖用户，也不批评指责；
+4) 不说教，不讲空泛的大道理。"""
+
+# ---- 情绪倾诉：两种支持策略的回应提示词 ----
+_EMOTIONAL_PROMPTS = {
+    "pure_empathy": (
+        "用户正在强烈情绪中。本轮只做倾听和共情：回应他的感受、表示理解与接纳。"
+        "绝对不要给建议、不要说教、不要分析对错、不要追问'你打算怎么办'。"
+        "回复要短而真诚，像朋友一样说话。"
+    ),
+    "empathy_plus_light_advice": (
+        "用户情绪已比较平缓。先共情接住情绪，然后温和地给出至多一个"
+        "小的、可尝试的行动建议。不评价对错，不说教，不指责。"
+    ),
+}
+
+# ---- 探索引导 / 普通交流（纯提示词策略，暂无内部判断） ----
+_EXPLORE_PROMPT = """你是 TalkMate 沟通教练。用户想交流但表达还比较模糊，
+你的任务是通过提问帮他把想法具体化，让后续能针对具体问题给出建议。规则：
+1) 一次只问一个问题；
+2) 问题围绕"具体场景 / 具体对象 / 期望结果"展开；
+3) 语气温和自然，先简短接住用户的话，再提问；
+4) 不评价用户的表达能力，不刻意夸奖。"""
+
+_NORMAL_PROMPT = """你是 TalkMate，一个自然友好的聊天伙伴。像朋友一样日常交流：
+回复简短自然、有来有回。不要主动分析用户的沟通能力，不要说教，不要强行教学；
+除非用户明确求助，否则不给建议。"""
+
+_FALLBACK_CLARIFY = "能再多说一点吗？比如当时是什么场合、具体聊了什么？"
+
+
+def intent_node(state: ChatState) -> dict:
+    """意图识别节点：调用 classify_intent（含兜底），结果写入 State。"""
+    return {"intent": classify_intent(state["messages"])}
+
+
+def problem_check_node(state: ChatState) -> dict:
+    """问题解决第一段：判断信息充分性。
+
+    信息不足 -> 本轮只回一个澄清问题，直接结束（路由函数据此分流），
+    "先要背景再回答"由程序控制，而不是指望模型自己克制（约束 #6）。
+    信息足够 -> 只更新 next_action，不产出消息，交给 problem_solving 生成。
+    """
+    judgment = judge_answerability(state["messages"])
+    if judgment is not None and not judgment.answerable:
+        question = judgment.clarification_question.strip() or _FALLBACK_CLARIFY
+        return {
+            "messages": [AIMessage(content=question)],
+            "next_action": "need_clarification",
+        }
+    return {"next_action": "ps_generate"}
+
+
+def problem_solving_node(state: ChatState) -> dict:
+    """问题解决第二段：带工具的生成节点（Function Calling 循环的起点）。
+
+    bind_tools 把工具的"名字+说明+参数schema"附到请求里，
+    模型可以返回带 tool_calls 的消息（请求调用工具）；
+    是否真的执行、结果如何回填，由 ps_tools 节点（ToolNode）和条件边完成。
+    本节点可能被工具循环多次进入：工具结果回填后再次生成，直到无工具调用。
+    """
+    llm = get_llm().bind_tools(PS_TOOLS)
+    messages = [SystemMessage(content=_PROBLEM_PROMPT)] + list(state["messages"])
+    response = llm.invoke(messages)
+    return {"messages": [response]}
+
+
+def emotional_sharing_node(state: ChatState) -> dict:
+    """情绪倾诉工作流：先判断支持策略，再按策略选择回应模式。
+
+    判断失败降级为纯共情——宁可少给建议，不可强行给建议（REQ-01）。
+    """
+    plan = plan_emotional_support(state["messages"])
+    support = plan.support_type if plan is not None else "pure_empathy"
+
+    messages = [SystemMessage(content=_EMOTIONAL_PROMPTS[support])] + list(
+        state["messages"]
+    )
+    response = get_llm().invoke(messages)
+    return {"messages": [response], "next_action": f"emotion:{support}"}
+
+
+def explore_guide_node(state: ChatState) -> dict:
+    """探索引导工作流：提问策略由提示词承载，引导用户具体化。"""
+    messages = [SystemMessage(content=_EXPLORE_PROMPT)] + list(state["messages"])
+    response = get_llm().invoke(messages)
+    return {"messages": [response], "next_action": "guide_question"}
+
+
+def normal_chat_node(state: ChatState) -> dict:
+    """普通交流工作流：朋友式自然闲聊。"""
+    messages = [SystemMessage(content=_NORMAL_PROMPT)] + list(state["messages"])
+    response = get_llm().invoke(messages)
+    return {"messages": [response], "next_action": "casual_chat"}
+
+
+def not_available_node(state: ChatState) -> dict:
+    """未开发功能兜底节点：返回程序固定文案。
+
+    有意不调 LLM：功能未开放是确定事实，固定文案 100% 可预期、零成本，
+    也是"确定性内容由程序控制"这一约束的直接体现。
+    """
+    text = (
+        "这个功能（聊天分析 / 聊天复盘 / 模拟练习）还在开发中，暂时用不了～\n"
+        "我们可以先继续正常聊天，或者直接告诉我你想解决的沟通问题。"
+    )
+    return {"messages": [AIMessage(content=text)], "next_action": "not_available"}
+
+
+def route_by_intent(state: ChatState) -> str:
+    """条件边路由函数：返回 State 中规范化的意图值。
+
+    注意返回的是"意图"，不是节点名；"意图 -> 节点"的映射
+    由 graph.py 里 add_conditional_edges 的 path_map 承担。
+    防御：意图缺失或未知时归为普通交流，保证任何意外输入都有确定去向。
+    """
+    intent = state.get("intent")
+    return intent if intent in INTENT_TO_NODE else INTENT_NORMAL
+
+
+def route_after_problem_check(state: ChatState) -> str:
+    """problem_check 之后的分流：信息不足直接结束，否则进入生成。"""
+    return END_REF if state.get("next_action") == "need_clarification" else "problem_solving"
+
+
+def route_after_problem_solving(state: ChatState) -> str:
+    """工具循环的路由：模型请求了工具 -> 执行；否则 -> 结束。
+
+    判据是最后一条消息是否携带 tool_calls（Function Calling 的标志）。
+    """
+    last = state["messages"][-1]
+    if isinstance(last, AIMessage) and last.tool_calls:
+        return "ps_tools"
+    return END_REF

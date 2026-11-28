@@ -1,0 +1,35 @@
+"""Agent 的状态（State）定义。
+
+业务目的：
+- State 是 LangGraph 的"数据总线"：流程中所有节点共享、读写的数据结构。
+- TalkMate 第一版的核心状态就是对话消息列表 messages，
+  后续阶段会在此基础上扩展字段（意图、检索结果、复盘内容等）。
+
+关键机制 —— Annotated + add_messages（reducer，合并规则）：
+- 节点返回的是"增量"（本次新增的消息），而不是完整历史；
+- LangGraph 收到节点返回后，用 reducer 决定怎么合并进 State；
+- add_messages 的规则：新消息按顺序追加，id 相同的消息则原地替换。
+- 好处：节点代码永远只写"我要新增什么"，不用手动维护完整历史，
+  也不怕并发节点互相覆盖（这个优势到多节点流程会明显体现）。
+"""
+
+from typing import Annotated, TypedDict
+
+from langchain_core.messages import AnyMessage
+from langgraph.graph.message import add_messages
+
+
+class ChatState(TypedDict):
+    """单轮聊天的状态。
+
+    两种字段的合并规则对比（LangGraph 的关键机制）：
+    - messages 带 add_messages reducer：节点返回增量 -> 追加合并；
+    - intent 不带 reducer：节点返回什么 -> 直接覆盖旧值（last write wins）。
+    意图每轮重新识别，覆盖正是我们想要的行为。
+    """
+
+    messages: Annotated[list[AnyMessage], add_messages]
+    intent: str | None
+    # 工作流节点的内部决策结果（如 "direct_answer" / "need_clarification" /
+    # "emotion:pure_empathy"），用于调试追踪和后续节点参考；每轮覆盖。
+    next_action: str | None

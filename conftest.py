@@ -1,0 +1,116 @@
+# pytest 会自动加载项目根目录的 conftest.py，
+# 并把该文件所在目录（项目根）加入 sys.path，
+# 这样测试里才能 `from app.main import app`。
+#
+# conftest 也适合放跨测试文件共享的工具：FakeLLM 和 make_graph fixture
+# 被多个测试文件共同使用。
+
+import pytest
+from langchain_core.messages import AIMessage
+
+from app.agent.graph import build_graph
+from app.agent.intent import INTENT_NORMAL, IntentResult
+
+
+class FakeLLM:
+    """测试用假 LLM：离线替代真实 API，零成本。
+
+    - invoke()：扮演工作流节点用的聊天模型，记录收到的完整消息，
+      返回固定回复；
+    - with_structured_output(schema)：扮演结构化输出包装。
+      返回值按 schema 类型在 structured_results 里预设；
+      未预设的 schema 返回 None（调用方应自行兜底）。
+    """
+
+    def __init__(
+        self,
+        structured: dict | None = None,
+        structured_error: Exception | dict | None = None,
+        reply: str = "fake-reply",
+        replies: list | None = None,
+        chat_error: Exception | None = None,
+    ):
+        self.structured_results = dict(structured or {})
+        # 默认意图：普通交流、高置信度 —— 让默认测试路径可预期
+        self.structured_results.setdefault(
+            IntentResult,
+            IntentResult(intent=INTENT_NORMAL, confidence=0.9, reason="默认假意图"),
+        )
+        # 异常注入：传 Exception 对所有 schema 生效；
+        # 传 {schema类型: Exception} 可精确指定只让某类判断失败
+        self.structured_error = structured_error
+        self.reply = reply
+        # replies: 依次弹出的聊天回复序列（模拟"先请求工具、再给最终回答"等多轮行为）；
+        # 序列耗尽后回落到 reply
+        self.replies = list(replies) if replies else None
+        # chat_error: 聊天生成（invoke）时抛出，模拟模型调用层故障 -> 接口层 502
+        self.chat_error = chat_error
+        self.chat_inputs = []  # 聊天节点每次收到的完整消息列表
+        self.structured_calls = {}  # {schema类型: 调用次数}
+
+    def bind_tools(self, tools):
+        """兼容 bind_tools 调用：测试中忽略工具绑定，返回自身。"""
+        return self
+
+    def error_for(self, schema) -> Exception | None:
+        err = self.structured_error
+        if isinstance(err, dict):
+            return err.get(schema)
+        return err
+
+    def invoke(self, messages, *args, **kwargs):
+        self.chat_inputs.append(list(messages))
+        if self.chat_error is not None:
+            raise self.chat_error
+        if self.replies:
+            return self.replies.pop(0)
+        return AIMessage(content=self.reply)
+
+    def with_structured_output(self, schema):
+        return _FakeStructured(self, schema)
+
+
+class _FakeStructured:
+    """with_structured_output 返回的可调用包装。"""
+
+    def __init__(self, parent: FakeLLM, schema):
+        self._parent = parent
+        self._schema = schema
+
+    def invoke(self, messages, *args, **kwargs):
+        self._parent.structured_calls[self._schema] = (
+            self._parent.structured_calls.get(self._schema, 0) + 1
+        )
+        err = self._parent.error_for(self._schema)
+        if err is not None:
+            raise err
+        return self._parent.structured_results.get(self._schema)
+
+
+@pytest.fixture
+def make_fake_llm(monkeypatch):
+    """工厂 fixture：make_fake_llm(**fake参数) -> 配好 FakeLLM 的实例。
+
+    只做 get_llm 的替换（所有消费模块都要补 patch 行），不构建图。
+    接口测试（app 已有进程级单例图）与直连图测试共用这套替换逻辑。
+    """
+
+    def _make(**fake_kwargs):
+        fake = FakeLLM(**fake_kwargs)
+        monkeypatch.setattr("app.agent.nodes.get_llm", lambda: fake)
+        monkeypatch.setattr("app.agent.intent.get_llm", lambda: fake)
+        monkeypatch.setattr("app.agent.judgments.get_llm", lambda: fake)
+        return fake
+
+    return _make
+
+
+@pytest.fixture
+def make_graph(make_fake_llm):
+    """工厂 fixture：make_graph(**fake参数) -> (编译后的图, fake实例)。"""
+
+    def _make(**fake_kwargs):
+        fake = make_fake_llm(**fake_kwargs)
+        return build_graph(), fake
+
+    return _make

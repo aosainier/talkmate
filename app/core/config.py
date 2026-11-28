@@ -1,0 +1,71 @@
+"""全局配置模块。
+
+业务目的：
+- 把所有可配置项（LLM 供应商、密钥、模型名）集中到一处管理；
+- 敏感信息只放在 .env 文件里，.env 已被 .gitignore 排除，不会进仓库；
+- 通过 LLM_PROVIDER 字段实现"模型替换接口"：换供应商只改 .env，不改代码。
+"""
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    # env_file: 从项目根目录的 .env 读取；extra="ignore": 忽略 .env 里的无关变量
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore"
+    )
+
+    # ---- LLM 供应商（第一版单模型，预留切换） ----
+    llm_provider: Literal["deepseek"] | Literal["openai"] = "deepseek"
+
+    # SecretStr: 密钥类型。直接 print(settings) 时显示为 **********，防止日志泄露
+    deepseek_api_key: SecretStr = SecretStr("")
+    deepseek_base_url: str = "https://api.deepseek.com"
+    deepseek_model: str = "deepseek-chat"
+
+    openai_api_key: SecretStr = SecretStr("")
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_model: str = "gpt-4o-mini"
+
+    # ---- LLM 行为参数 ----
+    llm_temperature: float = 0.7
+    llm_timeout_seconds: int = 60
+    # 是否走系统/环境代理（Windows 会把代理写进注册表，httpx 默认会读）。
+    # 国内直连 DeepSeek/百炼不需要代理，默认 False；切 OpenAI 官方源时改 True。
+    llm_use_system_proxy: bool = False
+
+    # ---- 应用 ----
+    app_name: str = "TalkMate"
+    # 允许跨域的前端来源，逗号分隔；"*" 仅限开发期，部署时收紧
+    cors_origins: str = "*"
+
+    @property
+    def active_api_key(self) -> str:
+        """当前供应商对应的 API Key（已还原为普通字符串，供客户端使用）。"""
+        if self.llm_provider == "deepseek":
+            return self.deepseek_api_key.get_secret_value()
+        return self.openai_api_key.get_secret_value()
+
+    @property
+    def active_base_url(self) -> str:
+        """当前供应商的接口地址（OpenAI 兼容端点）。"""
+        if self.llm_provider == "deepseek":
+            return self.deepseek_base_url
+        return self.openai_base_url
+
+    @property
+    def active_model(self) -> str:
+        """当前供应商使用的模型名。"""
+        if self.llm_provider == "deepseek":
+            return self.deepseek_model
+        return self.openai_model
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """进程内单例：配置只解析一次，后续直接复用。"""
+    return Settings()

@@ -1,0 +1,199 @@
+# TalkMate 交接开发说明（第二～第五阶段）
+
+> **使用方式**：本文档交给 AI 助手（ChatGPT）逐步执行。
+> **铁律：一次只做一步。每步完成后运行测试、汇报结果，等用户确认后再进入下一步。**
+> 用户会定期把代码交给另一位 AI（ZCode）复查，复查标准见文末第 6 节。
+
+---
+
+## 0. 项目现状（开始前必读）
+
+### 0.1 技术栈与环境
+
+| 项 | 值 |
+|---|---|
+| 项目路径 | `D:\It\pythoncode\talkMate`（git 已初始化，尚未有过提交） |
+| OS / Shell | Windows 11 / Git Bash |
+| Python | 3.12.16，由 uv 管理，位于 `D:\It\uv\python`；项目虚拟环境在 `talkMate\.venv` |
+| 运行命令 | 一律在项目根目录用 `uv run ...`（如 `uv run pytest`、`uv run uvicorn app.main:app --reload`） |
+| Web 框架 | FastAPI + pydantic-settings，应用工厂模式（`create_app`） |
+| Agent 框架 | LangGraph 1.x + langchain-openai |
+| LLM | DeepSeek 系模型，经**阿里云百炼** OpenAI 兼容端点接入：`https://dashscope.aliyuncs.com/compatible-mode/v1`，当前模型 `deepseek-v4.1-flash` |
+| PostgreSQL 19 | 已装在 `D:\It\Post`（Windows 服务 `postgresql-x64-19`，端口 5432），**尚未接入项目** |
+| 密钥 | 只存在于项目根 `.env`（已被 .gitignore 排除）；配置字段用 `SecretStr` |
+| 前端（第五阶段） | 用户计划直接改 `D:\It\javacode\RuoYi\RuoYi-Vue3-master`（只用其 Vue 前端，Java 后端弃用） |
+
+### 0.2 现有代码结构（第一阶段成果）
+
+```
+talkMate/
+├── app/
+│   ├── main.py              # FastAPI 入口：/health + CORS + 挂载聊天路由
+│   ├── api/
+│   │   └── chat.py          # POST /api/chat、GET /api/chat/{thread_id}/history
+│   ├── core/
+│   │   ├── config.py        # Settings（pydantic-settings，.env 读取，SecretStr）
+│   │   └── llm.py           # get_llm()：全项目唯一 LLM 客户端工厂（lru_cache 单例）
+│   └── agent/
+│       ├── state.py         # ChatState：messages(reducer 追加) + intent + next_action(覆盖)
+│       ├── intent.py        # 7 类意图、IntentResult、classify_intent（含兜底）
+│       ├── judgments.py     # 节点内小判断：信息充分性 / 情绪支持策略（含兜底）
+│       ├── nodes.py         # 意图节点、4 个工作流节点、兜底节点、路由函数
+│       ├── tools.py         # @tool 工具：query_communication_knowledge（占位）、get_current_time
+│       └── graph.py         # build_graph() + get_chat_graph()（进程级单例）
+├── tests/                   # 32 个离线测试，约 1 秒跑完
+├── conftest.py              # FakeLLM + make_graph / make_fake_llm fixtures
+├── scripts/try_llm.py       # 手动真实调用验证脚本
+└── .env.example             # 配置模板
+```
+
+### 0.3 图的当前拓扑
+
+```
+START → intent ──┬─(问题解决)→ problem_check ─(信息不足:只回澄清问题)→ END
+                 │                    └(信息足够)→ problem_solving ⇄ ps_tools(ToolNode)
+                 │                                      └(无工具调用)→ END
+                 ├─(探索引导)→ explore_guide → END
+                 ├─(情绪倾诉)→ emotional_sharing → END   （内部先判断纯共情/共情+轻建议）
+                 ├─(普通交流)→ normal_chat → END
+                 └─(分析/复盘/模拟)→ not_available → END  （固定文案，未开发）
+```
+
+- 多轮记忆：`MemorySaver` checkpointer，按 `thread_id` 隔离（后续用户隔离基于此扩展）。
+- 工具循环：模型返回 tool_calls → 条件边 → ToolNode 执行 → 结果回填 → 模型继续。
+
+### 0.4 必须遵守的开发纪律（含本项目踩坑记录，违反会被复查打回）
+
+1. **离线测试原则**：单元测试绝不调用真实 LLM API。当前基线：`uv run pytest` 全量 **约 1 秒**。如果跑出十几秒以上，说明测试联网了，必须修。
+2. **新增任何调用 `get_llm` 的模块**，必须在 `conftest.py` 的 `make_fake_llm` 里补一行 `monkeypatch.setattr("app.agent.<新模块>.get_llm", ...)`。因为 `from ... import get_llm` 会在每个模块持有独立引用，漏 patch 的模块会绕过 FakeLLM 直连真实 API。
+3. **测试具体分支时必须显式预设意图**（FakeLLM 默认意图是"普通交流"），否则测试会静默走错分支。
+4. **所有 LLM 判断必须有程序兜底**：结构化输出失败/超时 → 降级到保守行为（意图→普通交流、信息判断→直接回答、情绪策略→纯共情）。图不允许因模型异常而崩。
+5. **关键流程程序控制**（说明书约束 #6/#7）：数据保存、用户确认、权限校验由代码分支决定，不交给 LLM 自由发挥。
+6. **敏感信息只进 `.env`**，配置字段用 `SecretStr`；`.env.example` 只放占位符。API key / 数据库密码绝不硬编码、绝不进 git。
+7. **依赖纪律**：不为炫技引入依赖。每个新依赖在提交说明里写清"为什么需要"。
+8. **Windows 坑**：curl 命令行直接传中文会损坏 UTF-8 请求体（测接口用 Python httpx 或 `curl -d @文件.json`）；Windows 注册表系统代理会让 httpx 走代理超时，LLM 客户端已用 `trust_env=False` 直连（见 `app/core/llm.py`），新增 HTTP 客户端时注意同样问题。
+9. **LangGraph 坑**：`add_conditional_edges` 的 path_map 键必须是**路由函数的返回值**；`graph.nodes` 包含框架的 `__start__` 伪节点。
+10. **文档同步**：每个模块文件头用中文 docstring 说明业务目的；每完成一步更新 README 的进度清单；每步一个 git commit（信息格式：`步骤N: 简述`）。
+11. **已知限制（顺手改进的候选，不强制本阶段修）**：意图识别只看最后一条人类消息（澄清对话中用户补充信息会被误判为探索引导）；每次请求串行多次模型调用导致响应数十秒级。
+
+---
+
+## 1. 需要用户先拍板的决策点（动手前逐条询问，不要擅自定）
+
+- **D1 pgvector 安装方案**：本机是 Windows 原生 PG19（无 Docker）。三选一：
+  - (a) 找 pgvector 的 Windows 预编译包装进现有 PG19（有版本匹配风险）；
+  - (b) 安装 Docker Desktop，用 postgres+pgvector 官方镜像跑数据库容器；
+  - (c) **起步推荐**：先不用 pgvector——embedding 存 JSONB/float 数组，Python 端算余弦相似度（知识库万条以内性能足够），表结构设计成以后可平滑迁到 pgvector。
+- **D2 Embedding 模型**：推荐继续用百炼兼容端点的 `text-embedding-v3`（1024 维），与现有 key 通用；需用户确认（百炼控制台开通）。
+- **D3 外部搜索服务**：Tavily（免费额度、需注册 key、国内可直连）/ 博查（国内付费）/ duckduckgo-search 库（免费无 key、国内连通不稳）。推荐 Tavily，需用户注册并给 key。
+- **D4 数据库连接**：数据库名建议 `talkmate`，需要用户提供 postgres 密码写入 `.env` 的 `DATABASE_URL`（只写 .env，不进 git）。
+
+---
+
+## 2. 第二阶段：RAG 与知识检索（步骤 8~14）
+
+> 目标（说明书）：Agent 能检索内部知识库，判断检索结果相关性，不足时外部搜索，并记录知识缺口。
+> 外部搜索结果**不得未经审核直接入库**（REQ-09）。
+
+### 步骤 8：PostgreSQL 接入
+
+- 安装 `psycopg[binary]`（v3，直接 SQL，先不引 ORM；表多了再评估 SQLAlchemy Core）。
+- `config.py` 增加 `database_url: str`（默认空，从 `.env` 读）。
+- 新建 `app/core/db.py`：连接管理（简单连接池即可）+ `init_db()` 建表。
+- 建库脚本/说明：`CREATE DATABASE talkmate`（用户用 psql 或 pgAdmin 执行一次）。
+- 测试：DB 连接测试（连本机 PG 属本地资源，允许在测试中跑；连不上时 skip 并给出清晰提示）。
+- **验收**：`uv run pytest` 通过；`uv run python -c "from app.core.db import check_connection; print(check_connection())"` 打印 OK。
+
+### 步骤 9：文档读取与切分
+
+- 新建 `app/rag/loader.py`：读取 `data/knowledge/` 目录下的 `.md`/`.txt` 文件（自带简单 front-matter：标题/分类）。
+- 新建 `app/rag/chunker.py`：按标题和段落切分，块目标 300~500 字、重叠 50 字。可用 `langchain-text-splitters` 的 RecursiveCharacterTextSplitter，也可手写（二选一，说明理由）。
+- 在 `data/knowledge/` 放入种子文档：把现有 `tools.py` 里 `_KNOWLEDGE` 的 5 条知识写成 markdown 文档（内容迁移，不要丢）。
+- **验收**：对任一种子文档跑切分函数，输出块数与首尾内容预览；写 2~3 个切分测试（空文档、超长段落、正常文档）。
+
+### 步骤 10：Embedding 与入库
+
+- `config.py` 增加 `embedding_model`（默认按 D2 结论）。
+- 新建 `app/rag/embedder.py`：用 `langchain_openai.OpenAIEmbeddings`（base_url 同百炼兼容端点；注意百炼 embedding 单批上限 10 条，要分批）。
+- 新建 `app/rag/store.py`：`ingest_directory()` 读文档→切分→embed→写 `knowledge_chunks` 表；表结构含 `document_id, chunk_index, content, embedding, metadata`；重复 ingest 按 (document_id, chunk_index) 幂等覆盖。
+- 提供 `scripts/ingest_knowledge.py` 命令行入口。
+- 测试：切分与入库逻辑用假 embedder（返回固定维度向量）离线测；真实 embedding 调用放 `scripts/` 手动验证。
+- **验收**：真实跑一次 ingest，库里能看到 5 条种子知识对应的块与向量。
+
+### 步骤 11：向量检索
+
+- `app/rag/store.py` 增加 `search_knowledge(query: str, top_k=4) -> list[SearchHit]`：query embed → 余弦相似度 → top_k（按 D1 结论决定是 SQL 端 pgvector 还是 Python 端计算）。
+- 命中分与阈值常量放进 config 或模块常量，写明默认值的依据。
+- 测试：用固定向量数据验证相似度排序正确（离线）。
+- **验收**：脚本查询"怎么避免冷场"能召回种子知识对应条目且排序合理。
+
+### 步骤 12：替换知识查询工具（含相关性判断）
+
+- `app/agent/tools.py` 的 `query_communication_knowledge` 改为：调 `search_knowledge` → 对结果做**相关性判断**（相似度阈值为主；低于阈值视为"知识库暂无相关内容"）。函数签名与 docstring 对模型的说明不变——工具是接口、实现可替换。
+- 保留：查无结果时返回明确"暂无"文案（模型据此转自身知识并说明局限，现有行为不变）。
+- 测试：更新/新增 FakeLLM 无法覆盖的 DB 检索测试（本地 PG）+ 工具层离线测试（mock store）。
+- **验收**：完整测试套件通过；手动冒烟"冷场怎么办"的回答引用了知识库条目。
+
+### 步骤 13：外部搜索
+
+- 按 D3 结论接入（如 Tavily：`tavily-python`，key 放 `.env` 的 `TAVILY_API_KEY`）。
+- 新建 `app/rag/web_search.py`：`search_web(query, max_results=5) -> list[SearchHit]`（含标题/链接/摘要），超时与异常返回空列表并记录日志。
+- 作为**新工具** `search_web_resources` 注册进 `PS_TOOLS`，系统提示词补充使用规则（内部知识库查不到再搜，引用时给出来源链接）。
+- 测试：离线（mock 搜索函数）；真实搜索手动验证。
+- **验收**：问一个知识库没有的问题，观察模型先查库（未命中）再搜索、回答带来源。
+
+### 步骤 14：知识缺口记录
+
+- 新表 `knowledge_gaps(id, question, source, status(open/resolved), created_at)`。
+- 触发点：知识检索未命中 **且** 外部搜索也无可用结果时记录（在工具层实现，程序控制）。
+- 提供 `scripts/list_gaps.py` 查看。
+- **验收**：故意问一个两边都查不到的问题，gap 表多一行记录。
+
+---
+
+## 3. 第三阶段：Memory 与业务功能（步骤 15~23）
+
+> 每步仍遵循"一次一步、先测后行"。这一阶段开始引入 `user_id` 概念，**所有用户数据必须按 user_id 隔离**（说明书约束 #8）。
+
+- **步骤 15 持久化会话**：建 `users`、`chat_sessions`、`chat_messages` 表；`/api/chat` 请求增加可选 `user_id`；消息落库（与 checkpointer 并存：checkpointer 供图用，DB 供历史与后续分析用）；history 接口改为读 DB 并校验归属。
+- **步骤 16 用户长期 Memory**：`user_memory` 表（status: candidate/confirmed/rejected，含修正历史字段）；新模块 `app/agent/memory.py` 定义候选观察的结构化提取；用 **LangGraph `interrupt()`** 实现"展示候选 → 用户确认 → 保存"（REQ-08 的确认机制），恢复用 `Command(resume=...)`；API 增加确认/拒绝/修改端点。用户不认可时按 REQ-08 询问原因并生成候选学习案例。
+- **步骤 17 聊天复盘**：新增意图"聊天复盘"的真实实现节点：标准复盘 5 项（REQ-03）；深度复盘（表达习惯/情绪变化/交流逻辑）；用户只要求总结内容时不做能力评价；复盘结果可存档。
+- **步骤 18 沟通表现分析**：支持分析本会话记录或用户粘贴的外部聊天记录（REQ-04 全部规则：信息不足先问背景、坚持不补充则有限分析、区分客观行为与主观推测、以用户为主要分析对象、不臆测对方想法、**外部聊天原文不默认落库**——只存分析结论）。
+- **步骤 19 动态评分**：REQ-05 全部规则：默认不主动评分；单次/长期两种；每项给对话证据；说明评分标准与局限；**绝不评分人格/情商/个人价值**。
+- **步骤 20 模拟聊天练习**：REQ-06：预设场景 6 个 + 自定义场景（背景/角色/目标 → 生成模拟配置存 `simulations` 表）；沉浸模式（AI 扮演不打断）与教练模式（可暂停问建议）；结束触发场景化复盘。
+- **步骤 21 改善建议与跟进**：REQ-07：基于历史 Memory 调整建议；同一问题反复出现时换方式、了解原因、拆小目标；不归咎不努力。
+- **步骤 22 成长轨迹**：REQ-08：文字时间线（默认），查看/修改/删除自己的记录；评分仍需主动索要。
+- **步骤 23 第三阶段整体验收**：跑通"注册→聊天→复盘→生成候选 Memory→确认→二次聊天体现记忆→分析外部聊天→评分→模拟练习→成长轨迹"全链路脚本或文档化操作记录。
+
+## 4. 第四阶段：MCP 与持续学习（步骤 24~27）
+
+- **步骤 24**：用 MCP Python SDK（FastMCP）把知识检索、Memory 查询、缺口记录等工具包装成独立 MCP Server（`mcp_server/` 目录），独立进程运行。
+- **步骤 25**：LangGraph 侧通过 `langchain-mcp-adapters` 连接 MCP Server 调用工具；内部工具与 MCP 工具并存，验证两种方式结果一致。
+- **步骤 26**：公共经验案例库：`public_cases` 表（status: pending/approved/rejected；含授权与脱敏字段）；只有**经用户确认的候选学习案例**可进入审核流（说明书约束 #9）；审核通过的案例向量化入库；检索时作为"备用思考路径"参与，模型提示词明确"不当作固定答案、不透露其他用户案例细节"。
+- **步骤 27**：知识库持续完善流程：gap 清单 → 补充资料 → 质量检查 → 入库；外部搜索来源的入库必须经人工审核标记。
+
+## 5. 第五阶段：部署与完善（步骤 28~33）
+
+- **步骤 28**：后端 Dockerfile（python slim + uv，多阶段构建）；`.dockerignore`。
+- **步骤 29**：`docker-compose.yml`：postgres(+pgvector，若 D1 选了 b) + backend；环境变量统一管理，敏感项不写死。
+- **步骤 30**：前端对接：RuoYi-Vue3 增加聊天页（axios 调 `/api/chat`、历史、Memory 确认界面）；构建产物由 nginx 容器服务；CORS 从 `*` 收紧到实际域名。
+- **步骤 31**：日志与异常：统一日志格式、请求耗时、LLM 调用耗时与 token 用量记录；接口错误码整理成文档。
+- **步骤 32**：接口测试补全 + Agent 流程端到端测试脚本（可离线跑的部分进 pytest）。
+- **步骤 33**：安全检查清单：密钥轮换说明、SQL 注入（参数化查询）、prompt injection 基本防护（工具参数白名单、输出不过度信任）、用户数据删除权（REQ-08）端到端可用。
+
+---
+
+## 6. 复查清单（ZCode 会按此检查，写代码时对照自查）
+
+1. `uv run pytest` 全绿且耗时秒级（无真实 API 泄漏）。
+2. 新增 get_llm 消费模块是否都在 `conftest.py` 补了 patch。
+3. 所有新的 LLM 结构化判断是否有异常兜底与降级路径。
+4. 保存/确认/权限/隐私规则是否由程序控制（尤其：Memory 确认流程、外部聊天原文不落库、公共案例授权链）。
+5. 用户数据是否全部按 user_id 隔离（表结构 + 查询条件 + API 归属校验）。
+6. `.env` 新增项是否同步进 `.env.example`（占位符）；config 是否 SecretStr；git 历史无密钥。
+7. 每个新节点/工具/表有中文 docstring 说明业务目的；README 进度同步；每步一个 commit。
+8. 图拓扑变更后：条件边 path_map 键与路由函数返回值一致；README/文档里的拓扑图更新。
+9. 依赖增量是否最小且有必要（复查时会质询每个新依赖）。
+10. 说明书 REQ 条款逐条对照（第二阶段对 REQ-09，第三阶段对 REQ-03/04/05/06/07/08）。
+
+> **给用户的话**：每完成一个阶段（或你觉得合适的节点），把代码交给 ZCode 复查一次，再继续下一阶段。中途遇到决策点（第 1 节 D1~D4 及后续新决策）必须先问你，不要让 AI 擅自选。
