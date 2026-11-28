@@ -43,7 +43,7 @@ uv run uvicorn app.main:app --reload
 ### 第二阶段：RAG 与知识检索
 
 - [x] 步骤 8：PostgreSQL 连接配置、知识片段基础表与连通性检查
-- [ ] 步骤 9：文档读取与切分
+- [x] 步骤 9：文档读取与切分
 
 #### 步骤 8 本地验证
 
@@ -64,6 +64,17 @@ uv run python -c "from app.core.db import init_db; init_db()"
 $env:TALKMATE_TEST_LOCAL_POSTGRES = '1'
 uv run pytest tests/test_db.py -rs
 Remove-Item Env:TALKMATE_TEST_LOCAL_POSTGRES
+```
+
+#### 步骤 9 本地验证
+
+`load_documents()` 从 `data/knowledge/` 读取 UTF-8 的 `.md` 和 `.txt` 文件。文件开头可以加一段由 `---` 包围的元数据，`title: 标题` 和 `category: 分类` 各占一行。没有元数据时，标题采用文件名，分类留空。文档 ID 是相对于知识目录的路径。
+
+`chunk_text()` 识别 `#` 到 `######` 的标题，在同一节内优先于 300～500 字之间的段落边界切分。长段落按 500 字上限切分，相邻块回退 50 字，短节和尾块可以直接保留。读取和切分均使用 Python 标准库。
+
+```bash
+uv run python -c "from app.rag.loader import load_documents; from app.rag.chunker import chunk_text; doc = next(d for d in load_documents() if d.title == '冷场'); chunks = chunk_text(doc.content); print(doc.title, len(chunks)); print(chunks[0][:40]); print(chunks[-1][-40:])"
+uv run pytest tests/test_rag_loader.py tests/test_rag_chunker.py
 ```
 
 第二～第五阶段的开发交接说明见 [docs/HANDOFF-PHASE2-5.md](docs/HANDOFF-PHASE2-5.md)（交给其他 AI 助手逐步执行，每阶段完成后回炉复查）。
