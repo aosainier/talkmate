@@ -19,7 +19,13 @@ from langchain_core.messages import AnyMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.prebuilt import ToolRuntime
 
-from app.rag.store import MIN_KNOWLEDGE_SCORE, KnowledgeSearchError, search_knowledge
+from app.rag.store import (
+    MIN_KNOWLEDGE_SCORE,
+    KnowledgeGapStoreError,
+    KnowledgeSearchError,
+    record_knowledge_gap,
+    search_knowledge,
+)
 from app.rag.web_search import WebSearchUnavailable, search_web
 
 logger = logging.getLogger(__name__)
@@ -81,6 +87,11 @@ def search_web_resources(query: str, runtime: ToolRuntime) -> tuple[str, dict[st
     except WebSearchUnavailable:
         return "公开资料搜索暂不可用。", {"status": "unavailable"}
     if not hits:
+        if request[1] == "miss":
+            try:
+                record_knowledge_gap(query, source="tavily")
+            except KnowledgeGapStoreError as exc:
+                logger.warning("知识缺口记录失败：%s", exc)
         return "公开搜索暂无可引用的相关结果。", {"status": "miss"}
 
     content = "\n\n".join(f"标题：{hit.title}\n来源：{hit.url}\n摘要：{hit.summary}" for hit in hits)

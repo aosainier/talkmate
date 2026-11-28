@@ -1,6 +1,7 @@
 """管理知识文档入库，并在 Python 中按余弦相似度检索 PostgreSQL 向量。"""
 
 from dataclasses import dataclass
+from datetime import datetime
 from math import fsum, hypot, isfinite
 from pathlib import Path
 
@@ -46,6 +47,58 @@ class SearchHit:
 
 class KnowledgeSearchError(RuntimeError):
     """数据库或向量服务故障导致无法判断知识库是否命中。"""
+
+
+@dataclass(frozen=True)
+class KnowledgeGap:
+    """一次内外检索都无结果后留下的待补充主题。"""
+
+    id: int
+    question: str
+    source: str
+    status: str
+    created_at: datetime
+
+
+class KnowledgeGapStoreError(RuntimeError):
+    """无法保存或读取知识缺口。"""
+
+
+def record_knowledge_gap(question: str, *, source: str) -> bool:
+    """保存一条待处理的检索缺口；同一来源和主题的在途记录去重。"""
+    cleaned = " ".join(question.split())[:400]
+    if not cleaned:
+        return False
+    try:
+        with get_connection() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO knowledge_gaps (question, source) VALUES (%s, %s)
+                ON CONFLICT (question, source) WHERE status = 'open' DO NOTHING
+                """,
+                (cleaned, source),
+            )
+            return cursor.rowcount == 1
+    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
+        raise KnowledgeGapStoreError("无法写入知识缺口。") from exc
+
+
+def list_knowledge_gaps(limit: int = 50) -> list[KnowledgeGap]:
+    """按新增顺序倒序查看最近的知识缺口和处理状态。"""
+    if limit <= 0:
+        return []
+    try:
+        with get_connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, question, source, status, created_at
+                FROM knowledge_gaps ORDER BY id DESC LIMIT %s
+                """,
+                (limit,),
+            ).fetchall()
+    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
+        raise KnowledgeGapStoreError("无法读取知识缺口。") from exc
+    return [KnowledgeGap(*row) for row in rows]
 
 
 def search_knowledge(query: str, top_k: int = 4) -> list[SearchHit]:

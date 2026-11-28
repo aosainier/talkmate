@@ -48,6 +48,7 @@ uv run uvicorn app.main:app --reload
 - [x] 步骤 11：Python 余弦相似度检索
 - [x] 步骤 12：沟通知识工具接入 RAG 与相关性筛选
 - [x] 步骤 13：知识不足时搜索 Tavily 公开资料
+- [x] 步骤 14：记录和查看知识缺口
 
 #### 步骤 8 本地验证
 
@@ -115,5 +116,14 @@ uv run python scripts/search_knowledge.py "怎么避免冷场"
 #### 步骤 13 本地验证
 
 在 `.env` 填入 `TAVILY_API_KEY`，启动服务后可问「线上会议中有哪些无障碍沟通做法？请给出处」。`problem_solving` 检查本轮内部检索结果，知识不足时通过现有的 `ps_tools` 节点调用一次 `search_web_resources`。工具返回标题、来源链接和摘要，模型根据实际资料回答。超时或缺少配置时会回填服务不可用的提示。
+
+#### 步骤 14 本地验证
+
+```bash
+uv run python -c "from app.core.db import init_db; init_db()"
+uv run python scripts/list_gaps.py --limit 20
+```
+
+内部检索与 Tavily 都完成查询且没有可用结果时，`search_web_resources` 会把本轮检索主题写入 `knowledge_gaps`。同一来源的未解决主题重复出现时只保留一条待处理记录。服务故障仅影响本轮资料查询。公网搜索内容供本轮回答参考，入库仍需经过审核。
 
 第二～第五阶段的开发交接说明见 [docs/HANDOFF-PHASE2-5.md](docs/HANDOFF-PHASE2-5.md)（交给其他 AI 助手逐步执行，每阶段完成后回炉复查）。

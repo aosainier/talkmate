@@ -44,6 +44,14 @@ def fake_web_search(monkeypatch):
     return search
 
 
+@pytest.fixture(autouse=True)
+def fake_gap_recorder(monkeypatch):
+    """工作流测试默认隔离缺口写入，数据库用例会显式使用测试表。"""
+    record = Mock(return_value=True)
+    monkeypatch.setattr("app.agent.tools.record_knowledge_gap", record)
+    return record
+
+
 class FakeLLM:
     """测试用假 LLM：离线替代真实 API，零成本。
 

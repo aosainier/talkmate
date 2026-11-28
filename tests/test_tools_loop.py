@@ -12,7 +12,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from app.agent.intent import INTENT_PROBLEM_SOLVING, IntentResult
 from app.agent.tools import get_current_time, query_communication_knowledge
-from app.rag.store import MIN_KNOWLEDGE_SCORE, KnowledgeSearchError, SearchHit
+from app.rag.store import MIN_KNOWLEDGE_SCORE, KnowledgeGapStoreError, KnowledgeSearchError, SearchHit
 from app.rag.web_search import WebSearchHit, WebSearchUnavailable
 
 
@@ -124,7 +124,7 @@ def test_full_tool_loop(make_graph, fake_web_search):
     fake_web_search.assert_not_called()
 
 
-def test_tool_miss_searches_web_before_final_answer(make_graph, fake_web_search):
+def test_tool_miss_searches_web_before_final_answer(make_graph, fake_web_search, fake_gap_recorder):
     fake_web_search.return_value = [WebSearchHit("公开指南", "https://example.org/guide", "先确认字幕需求。")]
     graph, fake = make_graph(
         structured=_ps_intent(),
@@ -145,6 +145,7 @@ def test_tool_miss_searches_web_before_final_answer(make_graph, fake_web_search)
     assert "https://example.org/guide" in result["messages"][4].content
     assert "https://example.org/guide" in result["messages"][-1].content
     fake_web_search.assert_called_once_with("视频会议实时字幕", raise_unavailable=True)
+    fake_gap_recorder.assert_not_called()
     assert len(fake.chat_inputs) == 2
 
 
@@ -162,7 +163,7 @@ def test_model_cannot_search_web_before_internal_lookup(make_graph, fake_web_sea
     fake_web_search.assert_not_called()
 
 
-def test_web_outage_returns_control_to_the_model(make_graph, fake_web_search):
+def test_web_outage_returns_control_to_the_model(make_graph, fake_web_search, fake_gap_recorder):
     fake_web_search.side_effect = WebSearchUnavailable("搜索暂不可用")
     graph, _ = make_graph(
         structured=_ps_intent(),
@@ -171,6 +172,46 @@ def test_web_outage_returns_control_to_the_model(make_graph, fake_web_search):
     result = graph.invoke({"messages": [HumanMessage(content="会议字幕怎么设置？")]}, _cfg("t1"))
 
     assert result["messages"][4].artifact == {"status": "unavailable"}
+    assert result["messages"][-1].content == "这是通用建议。"
+    fake_gap_recorder.assert_not_called()
+
+
+def test_two_definite_misses_record_one_gap(make_graph, fake_gap_recorder):
+    graph, _ = make_graph(
+        structured=_ps_intent(),
+        replies=[_tool_call_msg(args={"topic": "罕见会议主题"}), AIMessage(content="暂无可引用资料。")],
+    )
+    result = graph.invoke({"messages": [HumanMessage(content="怎么沟通？")]}, _cfg("t1"))
+
+    assert result["messages"][2].artifact == {"status": "miss", "query": "罕见会议主题"}
+    assert result["messages"][4].artifact == {"status": "miss"}
+    fake_gap_recorder.assert_called_once_with("罕见会议主题", source="tavily")
+
+
+def test_internal_search_outage_is_not_a_gap(make_graph, fake_gap_recorder, monkeypatch):
+    def fail(query):
+        raise KnowledgeSearchError("无法读取沟通知识库。")
+
+    monkeypatch.setattr("app.agent.tools.search_knowledge", fail)
+    graph, _ = make_graph(
+        structured=_ps_intent(),
+        replies=[_tool_call_msg(args={"topic": "字幕设置"}), AIMessage(content="暂无可引用资料。")],
+    )
+    result = graph.invoke({"messages": [HumanMessage(content="怎么沟通？")]}, _cfg("t1"))
+
+    assert result["messages"][2].artifact["status"] == "unavailable"
+    assert result["messages"][4].artifact == {"status": "miss"}
+    fake_gap_recorder.assert_not_called()
+
+
+def test_gap_write_failure_keeps_the_chat_available(make_graph, fake_gap_recorder):
+    fake_gap_recorder.side_effect = KnowledgeGapStoreError("无法写入知识缺口。")
+    graph, _ = make_graph(
+        structured=_ps_intent(),
+        replies=[_tool_call_msg(args={"topic": "罕见会议主题"}), AIMessage(content="这是通用建议。")],
+    )
+    result = graph.invoke({"messages": [HumanMessage(content="怎么沟通？")]}, _cfg("t1"))
+
     assert result["messages"][-1].content == "这是通用建议。"
 
 

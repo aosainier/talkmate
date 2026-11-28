@@ -69,6 +69,23 @@ def init_db() -> None:
             )
             """
         )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS knowledge_gaps (
+                id BIGSERIAL PRIMARY KEY,
+                question TEXT NOT NULL,
+                source TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS knowledge_gaps_open_question_source
+            ON knowledge_gaps (question, source) WHERE status = 'open'
+            """
+        )
 
 
 def check_connection() -> str:

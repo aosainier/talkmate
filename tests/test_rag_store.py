@@ -6,9 +6,11 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 
+from app.agent.intent import INTENT_PROBLEM_SOLVING, IntentResult
 from app.core import db
 from app.rag import store
 from app.rag.embedder import DashScopeEmbedder
@@ -136,6 +138,48 @@ def test_search_reads_actual_postgres_vectors(knowledge_db, tmp_path, fake_embed
 
     assert [hit.doc_id for hit in hits] == ["opening"]
     assert hits[0].score == pytest.approx(1.0)
+
+
+def test_open_knowledge_gaps_are_written_and_deduplicated(knowledge_db):
+    db.init_db()
+    assert store.list_knowledge_gaps() == []
+
+    assert store.record_knowledge_gap("会议  字幕", source="tavily")
+    assert not store.record_knowledge_gap("会议 字幕", source="tavily")
+
+    original, = store.list_knowledge_gaps()
+    assert (original.question, original.source, original.status) == ("会议 字幕", "tavily", "open")
+    with knowledge_db() as connection:
+        connection.execute("UPDATE knowledge_gaps SET status = 'resolved' WHERE id = %s", (original.id,))
+    assert store.record_knowledge_gap("会议 字幕", source="tavily")
+    assert [gap.status for gap in store.list_knowledge_gaps()] == ["open", "resolved"]
+
+
+def test_tool_loop_writes_a_gap_to_postgres(knowledge_db, make_graph, monkeypatch, fake_web_search):
+    db.init_db()
+    monkeypatch.setattr("app.agent.tools.record_knowledge_gap", store.record_knowledge_gap)
+    topic = "远程会议字幕分工"
+    graph, _ = make_graph(
+        structured={
+            IntentResult: IntentResult(intent=INTENT_PROBLEM_SOLVING, confidence=0.9, reason="测试"),
+        },
+        replies=[
+            AIMessage(content="", tool_calls=[{
+                "name": "query_communication_knowledge", "args": {"topic": topic}, "id": "lookup",
+            }]),
+            AIMessage(content="只有通用建议。"),
+        ],
+    )
+    result = graph.invoke(
+        {"messages": [HumanMessage(content="怎样安排远程会议字幕？")]},
+        {"configurable": {"thread_id": "gap-check"}},
+    )
+
+    assert [message.artifact["status"] for message in result["messages"] if isinstance(message, ToolMessage)] == [
+        "miss", "miss"
+    ]
+    fake_web_search.assert_called_once_with(topic, raise_unavailable=True)
+    assert [gap.question for gap in store.list_knowledge_gaps()] == [topic]
 
 
 def test_ingest_never_writes_if_a_later_embedding_batch_fails(tmp_path, monkeypatch, fake_embedder):
