@@ -28,6 +28,7 @@ from app.agent.intent import (
     classify_intent,
 )
 from app.agent.analysis import (
+    AnalysisFeasibility,
     CLARIFICATION_MARKER,
     degraded_analysis,
     format_analysis,
@@ -37,6 +38,13 @@ from app.agent.analysis import (
 )
 from app.agent.judgments import judge_answerability, plan_emotional_support
 from app.agent.review import format_review, generate_chat_review
+from app.agent.scoring import (
+    MIN_LONG_TERM_SCORES,
+    degraded_score,
+    format_score,
+    generate_chat_score,
+    long_term_refusal,
+)
 from app.agent.state import ChatState
 from app.agent.tools import PS_TOOLS, web_fallback_request
 from app.core.llm import get_llm
@@ -75,8 +83,8 @@ _EXPLORE_PROMPT = """你是 TalkMate 沟通教练。用户想交流但表达还�
 4) 不评价用户的表达能力，不刻意夸奖。"""
 
 _NORMAL_PROMPT = """你是 TalkMate，一个自然友好的聊天伙伴。像朋友一样日常交流：
-回复简短自然、有来有回。不要主动分析用户的沟通能力，不要说教，不要强行教学；
-除非用户明确求助，否则不给建议。"""
+回复简短自然、有来有回。不要主动分析用户的沟通能力，不要主动打分或评级，不要说教，
+不要强行教学；除非用户明确求助，否则不给建议。"""
 
 _FALLBACK_CLARIFY = "能再多说一点吗？比如当时是什么场合、具体聊了什么？"
 
@@ -185,6 +193,7 @@ def chat_analysis_node(state: ChatState) -> dict:
        （标记让下一轮能识别"追问后仍未补充"的坚持场景）；
     3. 材料充分，或追问过仍不补充 -> 生成分析（后者强制标记为有限分析）；
     4. 可行性判断不可用 -> 单次普通生成的降级分析。
+    REQ-05 评分请求（request=scoring）由同一可行性判断识别后转入 _run_scoring。
     结构化结论写入 State.analysis，由 API 层存档（只存结论，外部原文不落库）；
     分析轮不写入会话记录（api 层既有行为），聊天原文不进任何持久层。
     """
@@ -201,6 +210,9 @@ def chat_analysis_node(state: ChatState) -> dict:
             "analysis": {"mode": "degraded", "conclusion": text},
             "next_action": "chat_analysis_degraded",
         }
+
+    if feasibility.request == "scoring":
+        return _run_scoring(state, feasibility)
 
     # 追问状态有两个来源：直连图时看历史消息里的标记；
     # API 路径下分析轮不落库，由 API 层通过 analysis_prior_asked 传递。
@@ -223,6 +235,64 @@ def chat_analysis_node(state: ChatState) -> dict:
         "messages": [AIMessage(content=format_analysis(analysis))],
         "analysis": analysis.model_dump(mode="json"),
         "next_action": "chat_analysis",
+    }
+
+
+def _run_scoring(state: ChatState, feasibility: AnalysisFeasibility) -> dict:
+    """沟通评分工作流（REQ-05）：单次/长期两种，关键闸门由程序控制。
+
+    - 单次：材料是当前会话记录；模型判断材料充分性，不足时只回一句邀请补充；
+    - 长期：历史数据是否足够由程序按 State.score_history（已存档单次评分摘要）
+      条数检查，不足时直接拒绝并说明，不调模型编造分数；足够时以摘要为材料评分；
+    - 结构化评分不可用（调用失败/规则过滤后无有效项）-> 降级为文字点评，
+      不落任何分数；降级结论没有 scope，API 层不会将其存档。
+    评分结论写入 State.score，由 API 层存档（chat_scores 表，只存结论）；
+    评分轮同样走聊天分析意图、不写入会话记录。
+    """
+    messages = state["messages"]
+    # 模型没填 score_mode 时保守回落到单次（只用当前材料，不臆测历史数据）
+    scope = (
+        feasibility.score_mode
+        if feasibility.score_mode in ("single", "long_term")
+        else "single"
+    )
+
+    if scope == "long_term":
+        history = [
+            record
+            for record in state.get("score_history") or []
+            if isinstance(record, dict)
+        ]
+        if len(history) < MIN_LONG_TERM_SCORES:
+            return {
+                "messages": [AIMessage(content=long_term_refusal(len(history)))],
+                "next_action": "score_need_history",
+            }
+        material: list = history
+    else:
+        if not feasibility.sufficient:
+            question = feasibility.clarification_question or (
+                "我们还没聊多少实质内容，先聊几句你最想聊的事，我再帮你评分？"
+            )
+            return {
+                "messages": [AIMessage(content=question)],
+                "next_action": "score_need_material",
+            }
+        material = messages
+
+    try:
+        score = generate_chat_score(scope, material)
+    except Exception:
+        text = degraded_score(messages)
+        return {
+            "messages": [AIMessage(content=text)],
+            "score": {"mode": "degraded", "conclusion": text},
+            "next_action": "score_degraded",
+        }
+    return {
+        "messages": [AIMessage(content=format_score(score))],
+        "score": score.model_dump(mode="json"),
+        "next_action": "chat_scoring",
     }
 
 

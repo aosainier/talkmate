@@ -261,6 +261,7 @@ def _api_client(monkeypatch):
     monkeypatch.setattr(chat_api, "read_history", read_history)
     monkeypatch.setattr(chat_api, "append_turn", append_turn)
     monkeypatch.setattr(chat_api, "relevant_observations", lambda *_: [])
+    monkeypatch.setattr(chat_api, "load_score_digest", lambda *_: [])
     return TestClient(app)
 
 

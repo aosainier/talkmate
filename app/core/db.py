@@ -1,4 +1,4 @@
-"""管理 PostgreSQL 连接，初始化知识库、会话、复盘、沟通分析和个人 Memory 表。"""
+"""管理 PostgreSQL 连接，初始化知识库、会话、复盘、沟通分析、沟通评分和个人 Memory 表。"""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -189,6 +189,33 @@ def init_db() -> None:
             """
             CREATE INDEX IF NOT EXISTS chat_analyses_thread_id_id
             ON chat_analyses (thread_id, id)
+            """
+        )
+        # 沟通评分存档（REQ-05）：单次/长期两种 scope；长期评分的可比数据
+        # 来自 scope='single' 的历史记录，(user_id, scope, id) 索引服务于跨会话摘要查询。
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS chat_scores (
+                id BIGSERIAL PRIMARY KEY,
+                thread_id TEXT NOT NULL REFERENCES chat_sessions(thread_id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                source_revision BIGINT NOT NULL,
+                scope TEXT NOT NULL CHECK (scope IN ('single', 'long_term')),
+                conclusion JSONB NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS chat_scores_thread_id_id
+            ON chat_scores (thread_id, id)
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS chat_scores_user_scope_id
+            ON chat_scores (user_id, scope, id)
             """
         )
 

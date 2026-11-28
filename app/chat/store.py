@@ -1,4 +1,4 @@
-"""在 PostgreSQL 中读取会话快照，按归属和版本提交一轮聊天，并管理复盘存档。"""
+"""在 PostgreSQL 中读取会话快照，按归属和版本提交一轮聊天，并管理复盘、分析与评分存档。"""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -287,3 +287,141 @@ def list_analyses(thread_id: str, user_id: str | None) -> list[StoredAnalysis]:
     except (DatabaseNotConfiguredError, psycopg.Error) as exc:
         raise ChatStorageUnavailable from exc
     return [StoredAnalysis(*row) for row in rows]
+
+
+@dataclass(frozen=True)
+class StoredScore:
+    """一条已存档的沟通评分结论（REQ-05：只存结论，不含原始材料）。"""
+
+    id: int
+    thread_id: str
+    scope: str
+    conclusion: dict
+    created_at: datetime
+
+
+def store_score(
+    thread_id: str,
+    user_id: str,
+    source_revision: int,
+    score: dict,
+) -> StoredScore:
+    """把结构化评分存档到会话名下；只存结论，评分材料不落库。
+
+    评分轮不写会话消息（与聊天分析同属聊天分析意图），因此纯评分的会话
+    可能还没有会话骨架——按需补建（用户 + 会话行，消息仍为空）。
+    """
+    scope = score.get("scope")
+    if scope not in ("single", "long_term"):
+        raise ValueError(f"未知的评分范围：{scope}")
+    try:
+        with get_connection() as connection:
+            owner = connection.execute(
+                "SELECT user_id FROM chat_sessions WHERE thread_id = %s",
+                (thread_id,),
+            ).fetchone()
+            if owner is None:
+                connection.execute(
+                    "INSERT INTO users (id) VALUES (%s) ON CONFLICT (id) DO NOTHING",
+                    (user_id,),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO chat_sessions (thread_id, user_id)
+                    VALUES (%s, %s) ON CONFLICT (thread_id) DO NOTHING
+                    """,
+                    (thread_id, user_id),
+                )
+                owner = connection.execute(
+                    "SELECT user_id FROM chat_sessions WHERE thread_id = %s",
+                    (thread_id,),
+                ).fetchone()
+            if owner is None or owner[0] != user_id:
+                raise SessionNotFound
+            row = connection.execute(
+                """
+                INSERT INTO chat_scores
+                    (thread_id, user_id, source_revision, scope, conclusion)
+                VALUES (%s, %s, %s, %s, %s)
+                RETURNING id, thread_id, scope, conclusion, created_at
+                """,
+                (
+                    thread_id,
+                    user_id,
+                    source_revision,
+                    scope,
+                    Jsonb(score),
+                ),
+            ).fetchone()
+    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
+        raise ChatStorageUnavailable from exc
+    return StoredScore(*row)
+
+
+def list_scores(thread_id: str, user_id: str | None) -> list[StoredScore]:
+    """按归属列出会话的全部存档评分，最新在前。归属不符时拒绝访问。"""
+    try:
+        with get_connection() as connection:
+            owner = connection.execute(
+                "SELECT user_id FROM chat_sessions WHERE thread_id = %s",
+                (thread_id,),
+            ).fetchone()
+            if owner is None:
+                return []
+            if owner[0] != user_id:
+                raise SessionNotFound
+            rows = connection.execute(
+                """
+                SELECT id, thread_id, scope, conclusion, created_at
+                FROM chat_scores WHERE thread_id = %s ORDER BY id DESC
+                """,
+                (thread_id,),
+            ).fetchall()
+    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
+        raise ChatStorageUnavailable from exc
+    return [StoredScore(*row) for row in rows]
+
+
+# 长期评分摘要的上限与证据截断长度：控制注入图的 token 体量。
+_SCORE_DIGEST_LIMIT = 10
+_SCORE_EVIDENCE_SNIPPET = 80
+
+
+def load_score_digest(user_id: str) -> list[dict]:
+    """跨会话读取该用户最近的已存档单次评分摘要，供长期评分使用（REQ-05）。
+
+    只取 scope='single' 的记录（可比口径），最新优先；每条含日期、程序计算的
+    综合分和分项（维度/分数/证据摘要）。归属即 user_id，天然按用户隔离。
+    """
+    try:
+        with get_connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT conclusion, created_at
+                FROM chat_scores
+                WHERE user_id = %s AND scope = 'single'
+                ORDER BY id DESC
+                LIMIT %s
+                """,
+                (user_id, _SCORE_DIGEST_LIMIT),
+            ).fetchall()
+    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
+        raise ChatStorageUnavailable from exc
+    digest = []
+    for conclusion, created_at in rows:
+        items = [
+            {
+                "dimension": item.get("dimension"),
+                "score": item.get("score"),
+                "evidence": str(item.get("evidence") or "")[:_SCORE_EVIDENCE_SNIPPET],
+            }
+            for item in conclusion.get("items") or []
+        ]
+        digest.append(
+            {
+                "date": created_at.date().isoformat(),
+                "overall": conclusion.get("overall"),
+                "items": items,
+            }
+        )
+    return digest

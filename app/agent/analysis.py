@@ -2,6 +2,8 @@
 
 业务目的：
 - 支持两种分析来源：用户与 TalkMate 的会话记录、用户粘贴的外部聊天记录；
+- 可行性判断（AnalysisFeasibility）同时承担 REQ-05 的入口分流：
+  request=scoring 的评分请求由节点转入 scoring 模块处理；
 - 从六个维度分析：表达清晰度、话题延续能力、情绪理解与回应、
   双向交流能力、沟通分寸、尊重与边界意识；
 - 落实 REQ-04 的程序化规则：
@@ -33,9 +35,15 @@ _TRANSCRIPT_LIMIT = 30
 
 
 class AnalysisFeasibility(BaseModel):
-    """第一次结构化判断：分析来源与材料是否充分。"""
+    """第一次结构化判断：请求类型（分析/评分）+ 来源与材料是否充分。
+
+    REQ-05 评分复用聊天分析入口：request=scoring 时由节点转入评分模块，
+    score_mode 标记单次/长期（长期的历史数据是否足够由程序检查，模型不判断）。
+    """
 
     subject: AnalysisSource
+    request: Literal["analysis", "scoring"] = "analysis"
+    score_mode: Literal["single", "long_term"] | None = None
     sufficient: bool
     missing_background: list[str] = []
     clarification_question: str | None = None
@@ -63,11 +71,21 @@ class ChatAnalysis(BaseModel):
     focused_topic: str | None = None
 
 
-_FEASIBILITY_PROMPT = """你是 TalkMate 的分析预处理模块。用户请求做沟通表现分析，请判断来源与材料充分性。
-两种来源：
+_FEASIBILITY_PROMPT = """你是 TalkMate 的分析预处理模块。先判断用户要的是"分析"还是"评分"，再判断材料充分性。
+请求类型（request 字段）：
+0. 用户要求评分/打分（如"打个分""评分一下""我的表现能打几分"）-> request=scoring：
+   - 评"这次/刚才/我们的聊天" -> score_mode=single，材料是当前对话记录：
+     双方有实质交流内容（至少一问一答、不只是寒暄）-> sufficient=true，
+     还没聊什么 -> sufficient=false，clarification_question 邀请用户先聊几句；
+   - 评"长期/总体/最近的沟通能力" -> score_mode=long_term
+     （历史数据是否足够由程序检查，模型直接给 mode 即可）；
+   - 分不清评单次还是长期时，选 single。
+   scoring 请求不需要判断 subject，填 talkmate_session 即可。
+否则 -> request=analysis，按以下分析规则判断。
+两种分析来源（subject 字段）：
 - talkmate_session：用户要求分析"我们/这次/刚才的聊天"（ TalkMate 会话），材料是历史消息；
 - external_chat：用户粘贴了一段第三方对话（如微信聊天记录），材料在当前消息里。
-判断规则：
+分析判断规则：
 1. 能明确材料里"哪一方是用户"且能看出双方关系或聊天场景 -> sufficient=true；
 2. 分不清哪一方是用户，或完全看不出聊天场景 -> sufficient=false，
    在 missing_background 列出缺少的背景，clarification_question 给一个自然、

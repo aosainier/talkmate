@@ -19,9 +19,12 @@ from app.chat.store import (
     append_turn,
     list_analyses,
     list_reviews,
+    list_scores,
+    load_score_digest,
     read_history,
     store_analysis,
     store_review,
+    store_score,
 )
 from app.memory.store import (
     MemoryConflict,
@@ -68,6 +71,7 @@ class ChatResponse(BaseModel):
     review: dict | None = None  # 聊天复盘（REQ-03），已存档时附带 id 与 created_at
     memory_candidate: dict | None = None  # 复盘后自动提取的待确认观察（REQ-08）
     analysis: dict | None = None  # 沟通表现分析（REQ-04），已存档时附带 id 与 created_at
+    score: dict | None = None  # 沟通评分（REQ-05），已存档时附带 id 与 created_at
 
 
 class HistoryMessage(BaseModel):
@@ -104,11 +108,17 @@ def chat(req: ChatRequest) -> ChatResponse:
     with _translate_storage_errors():
         snapshot = read_history(req.thread_id, req.user_id)
     observations = []
+    score_history = []
     if req.user_id is not None:
         try:
             observations = relevant_observations(req.user_id, req.message)
         except MemoryStorageUnavailable:
             logger.warning("本轮个人记忆读取失败。")
+        try:
+            score_history = load_score_digest(req.user_id)
+        except ChatStorageUnavailable:
+            # 摘要读取失败只影响本轮长期评分的可用性，不影响普通聊天
+            logger.warning("本轮评分历史读取失败。")
     messages = [
         HumanMessage(content=message.content) if message.role == "user" else AIMessage(content=message.content)
         for message in snapshot.messages
@@ -134,6 +144,7 @@ def chat(req: ChatRequest) -> ChatResponse:
                 "messages": messages,
                 "confirmed_memory": observations,
                 "analysis_prior_asked": prior_asked,
+                "score_history": score_history,
             },
             config,
         )
@@ -179,6 +190,10 @@ def chat(req: ChatRequest) -> ChatResponse:
     if analysis_payload is not None:
         analysis_payload = _archive_analysis(req, new_revision, analysis_payload)
 
+    score_payload = result.get("score")
+    if score_payload is not None:
+        score_payload = _archive_score(req, new_revision, score_payload)
+
     return ChatResponse(
         reply=reply,
         thread_id=req.thread_id,
@@ -187,6 +202,7 @@ def chat(req: ChatRequest) -> ChatResponse:
         review=review_payload,
         memory_candidate=memory_candidate,
         analysis=analysis_payload,
+        score=score_payload,
     )
 
 
@@ -210,6 +226,30 @@ def _archive_analysis(req: ChatRequest, revision: int, analysis: dict) -> dict:
             getattr(cause, "sqlstate", None),
         )
         return analysis
+
+
+def _archive_score(req: ChatRequest, revision: int, score: dict) -> dict:
+    """把结构化评分存档到会话名下；匿名会话不存档，失败不影响回复返回。
+
+    REQ-05：只存评分结论（含分项证据），评分材料不额外落库；
+    评分轮不写会话消息（聊天分析意图的既有行为），纯评分会话由存档层补建骨架。
+    """
+    if req.user_id is None:
+        return score
+    if score.get("mode") == "degraded" or not score.get("scope"):
+        return score  # 降级点评没有结构化结论可存档（设计行为，不算故障）
+    try:
+        stored = store_score(req.thread_id, req.user_id, revision, score)
+        return {**score, "id": stored.id, "created_at": stored.created_at.isoformat()}
+    except Exception as exc:
+        cause = exc.__cause__ or exc
+        logger.warning(
+            "评分存档失败（thread_id=%s, error=%s, sqlstate=%s）。",
+            req.thread_id,
+            type(cause).__name__,
+            getattr(cause, "sqlstate", None),
+        )
+        return score
 
 
 def _archive_review(req: ChatRequest, revision: int, review: dict) -> dict:
@@ -343,4 +383,34 @@ def analyses(
             created_at=analysis.created_at.isoformat(),
         )
         for analysis in stored
+    ]
+
+
+class ScoreResponse(BaseModel):
+    id: int
+    thread_id: str
+    scope: str
+    overall: float | None
+    conclusion: dict
+    created_at: str
+
+
+@router.get("/chat/{thread_id}/scores", response_model=list[ScoreResponse])
+def scores(
+    thread_id: Annotated[str, Path(min_length=1, max_length=128, pattern=_POSTGRES_TEXT)],
+    user_id: Annotated[str | None, Query(min_length=1, max_length=128, pattern=_POSTGRES_TEXT)] = None,
+) -> list[ScoreResponse]:
+    """按会话与归属列出全部存档评分，最新在前（REQ-05 结论存档的读取端）。"""
+    with _translate_storage_errors():
+        stored = list_scores(thread_id, user_id)
+    return [
+        ScoreResponse(
+            id=score.id,
+            thread_id=score.thread_id,
+            scope=score.scope,
+            overall=score.conclusion.get("overall"),
+            conclusion=score.conclusion,
+            created_at=score.created_at.isoformat(),
+        )
+        for score in stored
     ]
