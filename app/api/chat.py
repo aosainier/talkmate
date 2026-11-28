@@ -17,8 +17,10 @@ from app.chat.store import (
     SessionChanged,
     SessionNotFound,
     append_turn,
+    list_analyses,
     list_reviews,
     read_history,
+    store_analysis,
     store_review,
 )
 from app.memory.store import (
@@ -33,6 +35,12 @@ from app.memory.store import (
 router = APIRouter(prefix="/api", tags=["chat"])
 logger = logging.getLogger(__name__)
 _POSTGRES_TEXT = r"^[^\x00]+$"
+
+# 沟通分析追问状态机的暂存区（仅内存，进程重启即丢）：
+# 追问背景时记录当轮用户消息（可能含粘贴的外部原文），下一轮分析请求时注入回图，
+# 使"追问后仍不补充 -> 有限分析"有材料可用。原文永不进数据库或检查点——
+# 这正是 REQ-04"外部聊天原文不默认保存"的落地方式。
+_PENDING_ANALYSIS_MATERIAL: dict[str, str] = {}
 
 
 class ChatRequest(BaseModel):
@@ -59,6 +67,7 @@ class ChatResponse(BaseModel):
     next_action: str | None = None  # 工作流内部决策（调试用）
     review: dict | None = None  # 聊天复盘（REQ-03），已存档时附带 id 与 created_at
     memory_candidate: dict | None = None  # 复盘后自动提取的待确认观察（REQ-08）
+    analysis: dict | None = None  # 沟通表现分析（REQ-04），已存档时附带 id 与 created_at
 
 
 class HistoryMessage(BaseModel):
@@ -106,17 +115,36 @@ def chat(req: ChatRequest) -> ChatResponse:
     ]
     messages.append(HumanMessage(content=req.message))
 
+    # 注入上一轮追问时暂存的分析材料（用后即弃；本轮不是分析请求则原样退回）
+    prior_asked = False
+    pending_material = _PENDING_ANALYSIS_MATERIAL.pop(req.thread_id, None)
+    if pending_material is not None:
+        messages.insert(
+            -1,
+            HumanMessage(content=f"[此前提交的分析材料（未存档）]\n{pending_material}"),
+        )
+        prior_asked = True
+
     graph = get_chat_graph()
     run_id = uuid4().hex
     config = {"configurable": {"thread_id": run_id}}
     try:
-        result = graph.invoke({"messages": messages, "confirmed_memory": observations}, config)
+        result = graph.invoke(
+            {
+                "messages": messages,
+                "confirmed_memory": observations,
+                "analysis_prior_asked": prior_asked,
+            },
+            config,
+        )
         last = result["messages"][-1]
         if not isinstance(last, AIMessage) or last.tool_calls:
             raise RuntimeError("图未生成可见的助手回复")
         reply = _as_text(last.content)
     except Exception as exc:
-        # 统一异常出口：模型/网络错误转 502，内部细节不暴露给客户端
+        # 统一异常出口：模型/网络错误转 502，内部细节不暴露给客户端；
+        # 但服务端必须留痕（logger.exception 打印完整堆栈）以便排查。
+        logger.exception("聊天生成失败（thread_id=%s）", req.thread_id)
         raise HTTPException(
             status_code=502, detail="AI 服务暂时不可用，请稍后再试"
         ) from exc
@@ -132,6 +160,12 @@ def chat(req: ChatRequest) -> ChatResponse:
             new_revision = append_turn(
                 req.thread_id, req.user_id, snapshot.revision, req.message, reply
             )
+        if pending_material is not None:
+            # 本轮不是分析请求，暂存材料原样退回，等待下一次分析
+            _PENDING_ANALYSIS_MATERIAL[req.thread_id] = pending_material
+    elif result.get("next_action") == "analysis_need_background":
+        # 追问背景：暂存当轮用户消息（可能含粘贴原文），供下一轮有限分析使用
+        _PENDING_ANALYSIS_MATERIAL[req.thread_id] = req.message
 
     review_payload = result.get("review")
     memory_candidate = None
@@ -141,6 +175,10 @@ def chat(req: ChatRequest) -> ChatResponse:
             req, new_revision, review_payload, snapshot.messages
         )
 
+    analysis_payload = result.get("analysis")
+    if analysis_payload is not None:
+        analysis_payload = _archive_analysis(req, new_revision, analysis_payload)
+
     return ChatResponse(
         reply=reply,
         thread_id=req.thread_id,
@@ -148,7 +186,30 @@ def chat(req: ChatRequest) -> ChatResponse:
         next_action=result.get("next_action"),
         review=review_payload,
         memory_candidate=memory_candidate,
+        analysis=analysis_payload,
     )
+
+
+def _archive_analysis(req: ChatRequest, revision: int, analysis: dict) -> dict:
+    """把分析结论存档到会话名下；匿名会话不存档，失败不影响回复返回。
+
+    REQ-04：外部聊天原文不落库——本函数只写结构化结论（conclusion），
+    用户粘贴的原文仅存在于本轮临时图状态中，随请求结束丢弃。
+    """
+    if req.user_id is None:
+        return analysis
+    try:
+        stored = store_analysis(req.thread_id, req.user_id, revision, analysis)
+        return {**analysis, "id": stored.id, "created_at": stored.created_at.isoformat()}
+    except Exception as exc:
+        cause = exc.__cause__ or exc
+        logger.warning(
+            "分析存档失败（thread_id=%s, error=%s, sqlstate=%s）。",
+            req.thread_id,
+            type(cause).__name__,
+            getattr(cause, "sqlstate", None),
+        )
+        return analysis
 
 
 def _archive_review(req: ChatRequest, revision: int, review: dict) -> dict:
@@ -252,4 +313,34 @@ def reviews(
             created_at=review.created_at.isoformat(),
         )
         for review in stored
+    ]
+
+
+class AnalysisResponse(BaseModel):
+    id: int
+    thread_id: str
+    source: str
+    limited: bool
+    conclusion: dict
+    created_at: str
+
+
+@router.get("/chat/{thread_id}/analyses", response_model=list[AnalysisResponse])
+def analyses(
+    thread_id: Annotated[str, Path(min_length=1, max_length=128, pattern=_POSTGRES_TEXT)],
+    user_id: Annotated[str | None, Query(min_length=1, max_length=128, pattern=_POSTGRES_TEXT)] = None,
+) -> list[AnalysisResponse]:
+    """按会话与归属列出全部存档分析，最新在前（REQ-04 结论存档的读取端）。"""
+    with _translate_storage_errors():
+        stored = list_analyses(thread_id, user_id)
+    return [
+        AnalysisResponse(
+            id=analysis.id,
+            thread_id=analysis.thread_id,
+            source=analysis.source,
+            limited=analysis.limited,
+            conclusion=analysis.conclusion,
+            created_at=analysis.created_at.isoformat(),
+        )
+        for analysis in stored
     ]

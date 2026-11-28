@@ -32,6 +32,7 @@ from langgraph.prebuilt import ToolNode
 
 from app.agent.intent import INTENT_TO_NODE
 from app.agent.nodes import (
+    chat_analysis_node,
     chat_review_node,
     emotional_sharing_node,
     explore_guide_node,
@@ -49,6 +50,7 @@ from app.agent.tools import PS_TOOLS
 
 # 无条件连向 END 的工作流节点（problem_check/problem_solving 有自己的条件边）
 _TERMINAL_NODES = (
+    "chat_analysis",
     "chat_review",
     "explore_guide",
     "emotional_sharing",
@@ -62,6 +64,7 @@ def build_graph():
     builder = StateGraph(ChatState)
 
     builder.add_node("intent", intent_node)
+    builder.add_node("chat_analysis", chat_analysis_node)
     builder.add_node("chat_review", chat_review_node)
     builder.add_node("problem_check", problem_check_node)
     builder.add_node("problem_solving", problem_solving_node)

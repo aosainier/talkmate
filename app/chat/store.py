@@ -192,3 +192,98 @@ def list_reviews(thread_id: str, user_id: str | None) -> list[StoredReview]:
     except (DatabaseNotConfiguredError, psycopg.Error) as exc:
         raise ChatStorageUnavailable from exc
     return [StoredReview(*row) for row in rows]
+
+
+@dataclass(frozen=True)
+class StoredAnalysis:
+    """一条已存档的沟通分析结论（REQ-04：不含外部聊天原文）。"""
+
+    id: int
+    thread_id: str
+    source: str
+    limited: bool
+    conclusion: dict
+    created_at: datetime
+
+
+def store_analysis(
+    thread_id: str,
+    user_id: str,
+    source_revision: int,
+    analysis: dict,
+) -> StoredAnalysis:
+    """把结构化分析结论存档到会话名下；只存结论，外部聊天原文不落库。
+
+    分析轮不写会话消息（REQ-04），因此纯分析的会话可能还没有会话骨架——
+    这里按需补建（用户 + 会话行，消息仍为空），再校验归属。
+    """
+    source = analysis.get("subject")
+    if source not in ("talkmate_session", "external_chat"):
+        raise ValueError(f"未知的分析来源：{source}")
+    try:
+        with get_connection() as connection:
+            owner = connection.execute(
+                "SELECT user_id FROM chat_sessions WHERE thread_id = %s",
+                (thread_id,),
+            ).fetchone()
+            if owner is None:
+                connection.execute(
+                    "INSERT INTO users (id) VALUES (%s) ON CONFLICT (id) DO NOTHING",
+                    (user_id,),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO chat_sessions (thread_id, user_id)
+                    VALUES (%s, %s) ON CONFLICT (thread_id) DO NOTHING
+                    """,
+                    (thread_id, user_id),
+                )
+                owner = connection.execute(
+                    "SELECT user_id FROM chat_sessions WHERE thread_id = %s",
+                    (thread_id,),
+                ).fetchone()
+            if owner is None or owner[0] != user_id:
+                raise SessionNotFound
+            row = connection.execute(
+                """
+                INSERT INTO chat_analyses
+                    (thread_id, user_id, source_revision, source, limited, conclusion)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                RETURNING id, thread_id, source, limited, conclusion, created_at
+                """,
+                (
+                    thread_id,
+                    user_id,
+                    source_revision,
+                    source,
+                    bool(analysis.get("limited", False)),
+                    Jsonb(analysis),
+                ),
+            ).fetchone()
+    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
+        raise ChatStorageUnavailable from exc
+    return StoredAnalysis(*row)
+
+
+def list_analyses(thread_id: str, user_id: str | None) -> list[StoredAnalysis]:
+    """按归属列出会话的全部存档分析，最新在前。归属不符时拒绝访问。"""
+    try:
+        with get_connection() as connection:
+            owner = connection.execute(
+                "SELECT user_id FROM chat_sessions WHERE thread_id = %s",
+                (thread_id,),
+            ).fetchone()
+            if owner is None:
+                return []
+            if owner[0] != user_id:
+                raise SessionNotFound
+            rows = connection.execute(
+                """
+                SELECT id, thread_id, source, limited, conclusion, created_at
+                FROM chat_analyses WHERE thread_id = %s ORDER BY id DESC
+                """,
+                (thread_id,),
+            ).fetchall()
+    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
+        raise ChatStorageUnavailable from exc
+    return [StoredAnalysis(*row) for row in rows]

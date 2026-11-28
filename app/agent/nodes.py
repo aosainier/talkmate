@@ -27,6 +27,14 @@ from app.agent.intent import (
     INTENT_TO_NODE,
     classify_intent,
 )
+from app.agent.analysis import (
+    CLARIFICATION_MARKER,
+    degraded_analysis,
+    format_analysis,
+    generate_chat_analysis,
+    has_clarification_marker,
+    plan_chat_analysis,
+)
 from app.agent.judgments import judge_answerability, plan_emotional_support
 from app.agent.review import format_review, generate_chat_review
 from app.agent.state import ChatState
@@ -162,10 +170,60 @@ def not_available_node(state: ChatState) -> dict:
     也是"确定性内容由程序控制"这一约束的直接体现。
     """
     text = (
-        "这个功能（聊天分析 / 模拟练习）还在开发中，暂时用不了～\n"
+        "这个功能（模拟练习）还在开发中，暂时用不了～\n"
         "我们可以先继续正常聊天，或者直接告诉我你想解决的沟通问题。"
     )
     return {"messages": [AIMessage(content=text)], "next_action": "not_available"}
+
+
+def chat_analysis_node(state: ChatState) -> dict:
+    """沟通表现分析工作流（REQ-04）：双来源、追问背景、有限分析降级。
+
+    流程（程序控制，模型只负责判断与生成）：
+    1. 可行性判断（来源 + 材料是否充分）；
+    2. 材料不足且从未追问过 -> 只回一条带固定标记的追问，本轮结束
+       （标记让下一轮能识别"追问后仍未补充"的坚持场景）；
+    3. 材料充分，或追问过仍不补充 -> 生成分析（后者强制标记为有限分析）；
+    4. 可行性判断不可用 -> 单次普通生成的降级分析。
+    结构化结论写入 State.analysis，由 API 层存档（只存结论，外部原文不落库）；
+    分析轮不写入会话记录（api 层既有行为），聊天原文不进任何持久层。
+    """
+    messages = state["messages"]
+    try:
+        feasibility = plan_chat_analysis(messages)
+    except Exception:
+        feasibility = None
+
+    if feasibility is None:
+        text = degraded_analysis(messages)
+        return {
+            "messages": [AIMessage(content=text)],
+            "analysis": {"mode": "degraded", "conclusion": text},
+            "next_action": "chat_analysis_degraded",
+        }
+
+    # 追问状态有两个来源：直连图时看历史消息里的标记；
+    # API 路径下分析轮不落库，由 API 层通过 analysis_prior_asked 传递。
+    prior_asked = bool(state.get("analysis_prior_asked")) or has_clarification_marker(
+        messages
+    )
+    if not feasibility.sufficient and not prior_asked:
+        question = feasibility.clarification_question or (
+            "想更准确地分析，能补充一下吗：材料里哪一位是你？和对方是什么关系、大概在聊什么？"
+        )
+        return {
+            "messages": [AIMessage(content=f"{CLARIFICATION_MARKER}{question}")],
+            "next_action": "analysis_need_background",
+        }
+
+    analysis = generate_chat_analysis(
+        feasibility, messages, limited=not feasibility.sufficient
+    )
+    return {
+        "messages": [AIMessage(content=format_analysis(analysis))],
+        "analysis": analysis.model_dump(mode="json"),
+        "next_action": "chat_analysis",
+    }
 
 
 def chat_review_node(state: ChatState) -> dict:

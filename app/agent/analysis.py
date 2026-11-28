@@ -1,0 +1,222 @@
+"""沟通表现分析（REQ-04）：双来源、六维度、客观与推测分离。
+
+业务目的：
+- 支持两种分析来源：用户与 TalkMate 的会话记录、用户粘贴的外部聊天记录；
+- 从六个维度分析：表达清晰度、话题延续能力、情绪理解与回应、
+  双向交流能力、沟通分寸、尊重与边界意识；
+- 落实 REQ-04 的程序化规则：
+  * 材料不足时先追问背景（带固定标记，便于识别追问状态）；
+    用户追问后仍不补充，则做"有限分析"并明确列出局限；
+  * 客观行为与主观推测分离（findings 必须带 evidence；臆测进 subjective_inferences）；
+  * 以用户为主要分析对象，对方回应仅作参考，不判断对方真实想法；
+- 外部聊天原文不落库：只存结论（chat_analyses 表），且分析轮不写入会话记录
+  （api 层既有行为），不进 checkpointer（一次性 run_id）。
+"""
+
+from typing import Literal
+
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from pydantic import BaseModel, Field
+
+from app.core.llm import get_llm
+
+Dimension = Literal[
+    "表达清晰度", "话题延续能力", "情绪理解与回应",
+    "双向交流能力", "沟通分寸", "尊重与边界意识",
+]
+AnalysisSource = Literal["talkmate_session", "external_chat"]
+
+# 追问标记：出现在回复开头，用于在历史中识别"已经追问过背景"（无状态状态机）。
+CLARIFICATION_MARKER = "【分析需要背景】"
+_DEFAULT_LIMITATION = "背景信息不足，本次为基于现有材料的有限分析。"
+_TRANSCRIPT_LIMIT = 30
+
+
+class AnalysisFeasibility(BaseModel):
+    """第一次结构化判断：分析来源与材料是否充分。"""
+
+    subject: AnalysisSource
+    sufficient: bool
+    missing_background: list[str] = []
+    clarification_question: str | None = None
+
+
+class DimensionFinding(BaseModel):
+    """单个维度的发现：客观依据 + 分析，二者缺一不可。"""
+
+    dimension: Dimension
+    evidence: str = Field(min_length=1)  # 对话中的客观行为或简短原话引用
+    observation: str = Field(min_length=1)
+
+
+class ChatAnalysis(BaseModel):
+    """结构化分析结论（存档内容，不含外部聊天原文）。"""
+
+    subject: AnalysisSource
+    limited: bool = False
+    findings: list[DimensionFinding] = []  # 只包含材料中有依据的维度
+    strengths: list[str] = []
+    improvements: list[str] = []
+    other_party_notes: str | None = None  # 对方回应的参考性描述，不臆测
+    subjective_inferences: list[str] = []  # 明确标注的主观推测
+    limitations: list[str] = []
+    focused_topic: str | None = None
+
+
+_FEASIBILITY_PROMPT = """你是 TalkMate 的分析预处理模块。用户请求做沟通表现分析，请判断来源与材料充分性。
+两种来源：
+- talkmate_session：用户要求分析"我们/这次/刚才的聊天"（ TalkMate 会话），材料是历史消息；
+- external_chat：用户粘贴了一段第三方对话（如微信聊天记录），材料在当前消息里。
+判断规则：
+1. 能明确材料里"哪一方是用户"且能看出双方关系或聊天场景 -> sufficient=true；
+2. 分不清哪一方是用户，或完全看不出聊天场景 -> sufficient=false，
+   在 missing_background 列出缺少的背景，clarification_question 给一个自然、
+   一次问齐关键点的追问（如"这段对话里你是哪一位？和对方是什么关系、大概在聊什么？"）；
+3. 无法判断来源时：有历史消息就选 talkmate_session，否则选 external_chat。"""
+
+_ANALYSIS_PROMPT = """你是 TalkMate 沟通教练的分析模块。基于对话材料做沟通表现分析。
+硬性规则：
+1. 从六个维度中挑选材料里有依据的分析：表达清晰度、话题延续能力、情绪理解与回应、
+   双向交流能力、沟通分寸、尊重与边界意识；没有依据的维度直接省略，不要凑数；
+2. 每条 finding 的 evidence 必须是对话中的客观行为或简短原话引用，observation 是基于该依据的分析；
+3. 只描述可观察的表达行为；对动机、对方想法的猜测一律放进 subjective_inferences，
+   并写成"可能"的语气；不得断言对方的真实想法；
+4. 以粘贴材料/发言中的用户为分析主体；对方的话只用于参考（other_party_notes）；
+5. strengths / improvements 各 1~3 条，必须引用具体行为；
+6. limited=true（有限分析）时，在 limitations 列出本次分析无法覆盖的方面；
+7. focused_topic 仅当用户指定了聚焦的具体问题时填写。
+语气温和自然，不批评指责，不评价人格与个人价值。"""
+
+_DEGRADED_PROMPT = """用户请求沟通表现分析，但结构化分析暂时不可用。
+请基于对话材料写一段简短分析：概括用户表达上的两三个具体特点（引用原话），
+再给一条温和的改进建议。明确说明这只是基于有限材料的初步观察，不做能力评价。"""
+
+
+def _transcript(messages: list) -> str:
+    usable = [m for m in messages if isinstance(m, (HumanMessage, AIMessage))][
+        -_TRANSCRIPT_LIMIT:
+    ]
+    return "\n".join(
+        f"{'用户' if isinstance(m, HumanMessage) else '助手'}: {_content_text(m)}"
+        for m in usable
+    )
+
+
+def plan_chat_analysis(messages: list) -> AnalysisFeasibility:
+    """判断来源与材料充分性。调用失败时抛出异常，由节点走降级路径。"""
+    result = get_llm().with_structured_output(AnalysisFeasibility).invoke(
+        [
+            SystemMessage(content=_FEASIBILITY_PROMPT),
+            HumanMessage(content=f"对话材料：\n{_transcript(messages)}"),
+        ]
+    )
+    if result is None:
+        raise ValueError("可行性判断返回为空")
+    return result
+
+
+def has_clarification_marker(messages: list) -> bool:
+    """历史助手回复里是否出现过背景追问（识别'追问后仍未补充'的坚持场景）。"""
+    return any(
+        isinstance(m, AIMessage) and CLARIFICATION_MARKER in _content_text(m)
+        for m in messages
+    )
+
+
+def generate_chat_analysis(
+    feasibility: AnalysisFeasibility, messages: list, *, limited: bool
+) -> ChatAnalysis:
+    """生成结构化分析并施加程序规则。"""
+    limited_note = (
+        "本次为有限分析：用户未补充背景，只能基于现有材料，"
+        "请在 limitations 中列出无法覆盖的方面。"
+        if limited
+        else "背景充分，按完整分析处理。"
+    )
+    result = get_llm().with_structured_output(ChatAnalysis).invoke(
+        [
+            SystemMessage(content=_ANALYSIS_PROMPT),
+            HumanMessage(
+                content=(
+                    f"对话材料：\n{_transcript(messages)}\n\n"
+                    f"判定来源：{feasibility.subject}。{limited_note}"
+                )
+            ),
+        ]
+    )
+    if result is None:
+        raise ValueError("分析生成返回为空")
+    return _apply_program_rules(result, limited=limited)
+
+
+def degraded_analysis(messages: list) -> str:
+    """结构化分析不可用时的文本降级：一次普通生成。"""
+    try:
+        response = get_llm().invoke(
+            [
+                SystemMessage(content=_DEGRADED_PROMPT),
+                HumanMessage(content=f"对话材料：\n{_transcript(messages)}"),
+            ]
+        )
+        text = response.content if isinstance(response.content, str) else str(response.content)
+    except Exception:
+        text = "这次分析没能生成成功，稍后再试一次吧。"
+    return text.strip() or "分析暂时没有生成成功。"
+
+
+def _apply_program_rules(analysis: ChatAnalysis, *, limited: bool) -> ChatAnalysis:
+    """程序强制 REQ-04 规则，不依赖模型自觉（约束 #6）。"""
+    findings, seen = [], set()
+    for finding in analysis.findings:
+        if finding.evidence.strip() and finding.dimension not in seen:
+            findings.append(finding)
+            seen.add(finding.dimension)
+    limitations = list(analysis.limitations)
+    if (limited or analysis.limited) and not limitations:
+        limitations = [_DEFAULT_LIMITATION]
+    return analysis.model_copy(
+        update={
+            "findings": findings,
+            "limited": analysis.limited or limited,
+            "limitations": limitations,
+        }
+    )
+
+
+def format_analysis(analysis: ChatAnalysis) -> str:
+    """把结构化分析渲染为面向用户的聊天文本。"""
+
+    def bullets(items: list[str]) -> list[str]:
+        return [f"- {item}" for item in items]
+
+    source_label = "本次会话" if analysis.subject == "talkmate_session" else "外部聊天记录"
+    lines = [f"【沟通表现分析】（来源：{source_label}）", ""]
+
+    if analysis.focused_topic:
+        lines += [f"（聚焦：{analysis.focused_topic}）", ""]
+    if analysis.findings:
+        lines += ["—— 客观观察 ——"]
+        for finding in analysis.findings:
+            lines += [f"【{finding.dimension}】{finding.observation}", f"  依据：{finding.evidence}", ""]
+    else:
+        lines += ["材料里没有找到足够依据的维度，以下仅是有限的观察。", ""]
+    if analysis.strengths:
+        lines += ["【做得好的地方】"] + bullets(analysis.strengths) + [""]
+    if analysis.improvements:
+        lines += ["【可以改进的地方】"] + bullets(analysis.improvements) + [""]
+    if analysis.other_party_notes:
+        lines += [
+            f"【关于对方的回应】{analysis.other_party_notes}",
+            "（以上仅为基于文字的参考，不代表对方的真实想法。）",
+            "",
+        ]
+    if analysis.subjective_inferences:
+        lines += ["【主观推测·仅供参考】"] + bullets(analysis.subjective_inferences) + [""]
+    if analysis.limitations:
+        lines += ["【本次分析的局限】"] + bullets(analysis.limitations)
+    return "\n".join(lines).strip()
+
+
+def _content_text(message) -> str:
+    content = message.content
+    return content if isinstance(content, str) else str(content)

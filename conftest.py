@@ -138,6 +138,7 @@ class FakeLLM:
         self.chat_error = chat_error
         self.chat_inputs = []  # 聊天节点每次收到的完整消息列表
         self.structured_calls = {}  # {schema类型: 调用次数}
+        self.structured_inputs = {}  # {schema类型: [每次结构化调用收到的消息列表]}
 
     def bind_tools(self, tools):
         """兼容 bind_tools 调用：测试中忽略工具绑定，返回自身。"""
@@ -172,6 +173,7 @@ class _FakeStructured:
         self._parent.structured_calls[self._schema] = (
             self._parent.structured_calls.get(self._schema, 0) + 1
         )
+        self._parent.structured_inputs.setdefault(self._schema, []).append(list(messages))
         err = self._parent.error_for(self._schema)
         if err is not None:
             raise err
@@ -197,6 +199,7 @@ def make_fake_llm(monkeypatch):
         monkeypatch.setattr("app.agent.judgments.get_llm", lambda: fake)
         monkeypatch.setattr("app.agent.memory.get_llm", lambda: fake)
         monkeypatch.setattr("app.agent.review.get_llm", lambda: fake)
+        monkeypatch.setattr("app.agent.analysis.get_llm", lambda: fake)
         return fake
 
     return _make

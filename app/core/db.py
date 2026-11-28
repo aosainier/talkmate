@@ -1,4 +1,4 @@
-"""管理 PostgreSQL 连接，初始化知识库、会话、复盘和个人 Memory 表。"""
+"""管理 PostgreSQL 连接，初始化知识库、会话、复盘、沟通分析和个人 Memory 表。"""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -168,6 +168,27 @@ def init_db() -> None:
             """
             CREATE INDEX IF NOT EXISTS chat_reviews_thread_id_id
             ON chat_reviews (thread_id, id)
+            """
+        )
+        # 沟通表现分析存档（REQ-04）：只存结论，不存外部聊天原文。
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS chat_analyses (
+                id BIGSERIAL PRIMARY KEY,
+                thread_id TEXT NOT NULL REFERENCES chat_sessions(thread_id) ON DELETE CASCADE,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                source_revision BIGINT NOT NULL,
+                source TEXT NOT NULL CHECK (source IN ('talkmate_session', 'external_chat')),
+                limited BOOLEAN NOT NULL DEFAULT FALSE,
+                conclusion JSONB NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS chat_analyses_thread_id_id
+            ON chat_analyses (thread_id, id)
             """
         )
 
