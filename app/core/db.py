@@ -1,4 +1,4 @@
-"""管理 PostgreSQL 连接，初始化知识库表并检查数据库连通性。"""
+"""管理 PostgreSQL 连接，初始化知识库和聊天会话表并检查数据库连通性。"""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -8,8 +8,8 @@ import psycopg
 from app.core.config import get_settings
 
 
-# 串行化 TalkMate 的建表和旧表升级，避免并发入库同时修改表结构。
-_KNOWLEDGE_SCHEMA_LOCK = 4_841_097_685_522_120_014
+# 串行化 TalkMate 的建表和旧表升级，避免并发初始化同时修改表结构。
+_SCHEMA_LOCK = 4_841_097_685_522_120_014
 
 
 class DatabaseNotConfiguredError(RuntimeError):
@@ -28,9 +28,9 @@ def get_connection() -> Iterator[psycopg.Connection]:
 
 
 def init_db() -> None:
-    """创建知识文档和向量片段表，保留从步骤 8 升级时的旧表。"""
+    """创建知识库和聊天会话表，保留从步骤 8 升级时的旧表。"""
     with get_connection() as connection:
-        connection.execute("SELECT pg_advisory_xact_lock(%s)", (_KNOWLEDGE_SCHEMA_LOCK,))
+        connection.execute("SELECT pg_advisory_xact_lock(%s)", (_SCHEMA_LOCK,))
         legacy_table = connection.execute(
             """
             SELECT EXISTS (
@@ -84,6 +84,42 @@ def init_db() -> None:
             """
             CREATE UNIQUE INDEX IF NOT EXISTS knowledge_gaps_open_question_source
             ON knowledge_gaps (question, source) WHERE status = 'open'
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id TEXT PRIMARY KEY,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+            """
+        )
+        # user_id 为空表示旧客户端发起的匿名会话；revision 用于校验并发写入。
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS chat_sessions (
+                thread_id TEXT PRIMARY KEY,
+                user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+                revision BIGINT NOT NULL DEFAULT 0 CHECK (revision >= 0),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                thread_id TEXT NOT NULL REFERENCES chat_sessions(thread_id) ON DELETE CASCADE,
+                role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+                content TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS chat_messages_thread_id_id
+            ON chat_messages (thread_id, id)
             """
         )
 

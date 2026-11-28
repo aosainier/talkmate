@@ -1,14 +1,9 @@
 """用假向量验证入库流程以及本机 PostgreSQL 的幂等写入和事务回滚。"""
 
-from contextlib import ExitStack, contextmanager
 from unittest.mock import Mock
-from uuid import uuid4
 
-import psycopg
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-from psycopg import sql
-from psycopg.conninfo import conninfo_to_dict
 
 from app.agent.intent import INTENT_PROBLEM_SOLVING, IntentResult
 from app.core import db
@@ -16,49 +11,11 @@ from app.rag import store
 from app.rag.embedder import DashScopeEmbedder
 
 
-@pytest.fixture(scope="module")
-def local_db_connection():
-    url = db.get_settings().database_url.get_secret_value()
-    try:
-        options = conninfo_to_dict(url)
-    except psycopg.ProgrammingError:
-        pytest.skip("DATABASE_URL 格式无效，跳过 PostgreSQL 入库测试。")
-
-    loopback = {"localhost", "127.0.0.1", "::1"}
-    if (
-        options.get("host") not in loopback
-        or options.get("hostaddr", "127.0.0.1") not in loopback
-        or "service" in options
-    ):
-        pytest.skip("入库测试需要指向本机 PostgreSQL 的 DATABASE_URL。")
-
-    with ExitStack() as stack:
-        try:
-            connection = stack.enter_context(db.get_connection())
-        except psycopg.OperationalError:
-            pytest.skip("无法连接本机 PostgreSQL，跳过入库集成测试。")
-        connection.autocommit = True
-        yield connection
-
-
 @pytest.fixture
-def knowledge_db(local_db_connection, monkeypatch):
+def knowledge_db(isolated_db, monkeypatch):
     """给每项集成测试单独的 schema，业务表和真实种子数据不参与测试。"""
-    schema = sql.Identifier(f"test_knowledge_{uuid4().hex}")
-    local_db_connection.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
-
-    @contextmanager
-    def isolated_connection():
-        with local_db_connection.transaction():
-            local_db_connection.execute(sql.SQL("SET LOCAL search_path TO {}").format(schema))
-            yield local_db_connection
-
-    monkeypatch.setattr(db, "get_connection", isolated_connection)
-    monkeypatch.setattr(store, "get_connection", isolated_connection)
-    try:
-        yield isolated_connection
-    finally:
-        local_db_connection.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(schema))
+    monkeypatch.setattr(store, "get_connection", isolated_db)
+    return isolated_db
 
 
 def _read_chunks(get_connection, doc_id):

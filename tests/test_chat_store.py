@@ -1,0 +1,85 @@
+"""用本机 PostgreSQL 验证会话归属、并发写入拒绝和完整问答回滚。"""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.agent.graph import build_graph
+from app.chat import store
+from app.core import db
+from app.main import create_app
+
+
+@pytest.fixture
+def chat_db(isolated_db, monkeypatch):
+    monkeypatch.setattr(store, "get_connection", isolated_db)
+    db.init_db()
+    return isolated_db
+
+
+def test_store_rejects_wrong_owner_and_anonymous_takeover(chat_db):
+    assert store.read_history("named", "owner") == store.SessionHistory(0, [])
+    store.append_turn("named", "owner", 0, "第一问", "第一答")
+    store.append_turn("anonymous", None, 0, "匿名问", "匿名答")
+
+    with pytest.raises(store.SessionNotFound):
+        store.read_history("named", "other")
+    with pytest.raises(store.SessionNotFound):
+        store.read_history("named", None)
+    with pytest.raises(store.SessionNotFound):
+        store.append_turn("named", "other", 0, "不应写入", "不应保存")
+    with pytest.raises(store.SessionNotFound):
+        store.append_turn("anonymous", "owner", 1, "不应写入", "不应保存")
+
+    assert store.read_history("named", "owner") == store.SessionHistory(1, [
+        store.StoredMessage("user", "第一问"), store.StoredMessage("assistant", "第一答"),
+    ])
+    assert store.read_history("anonymous", None).messages[0].content == "匿名问"
+    with chat_db() as connection:
+        assert connection.execute("SELECT id FROM users").fetchall() == [("owner",)]
+
+
+def test_stale_chat_versions_do_not_append_out_of_order(chat_db):
+    store.append_turn("thread", "user", 0, "开场", "回应")
+    first = store.read_history("thread", "user")
+    second = store.read_history("thread", "user")
+
+    store.append_turn("thread", "user", first.revision, "先保存的提问", "先保存的回复")
+    with pytest.raises(store.SessionChanged):
+        store.append_turn("thread", "user", second.revision, "迟到的提问", "迟到的回复")
+
+    updated = store.read_history("thread", "user")
+    assert updated.revision == 2
+    assert [message.content for message in updated.messages] == ["开场", "回应", "先保存的提问", "先保存的回复"]
+
+
+def test_database_failure_rolls_back_the_new_user_session_and_turn(chat_db):
+    with chat_db() as connection:
+        connection.execute("ALTER TABLE chat_messages ADD CHECK (content <> 'test-rejected')")
+
+    with pytest.raises(store.ChatStorageUnavailable):
+        store.append_turn("thread", "user", 0, "这个问题也不能留下", "test-rejected")
+
+    with chat_db() as connection:
+        counts = connection.execute(
+            "SELECT (SELECT count(*) FROM users), (SELECT count(*) FROM chat_sessions), "
+            "(SELECT count(*) FROM chat_messages)"
+        ).fetchone()
+        assert counts == (0, 0, 0)
+
+
+def test_http_chat_restores_context_from_postgres_after_a_fresh_graph(chat_db, make_fake_llm, monkeypatch):
+    fake = make_fake_llm()
+    graph = build_graph()
+    monkeypatch.setattr("app.api.chat.get_chat_graph", lambda: graph)
+    request = {"thread_id": "restart", "user_id": "owner"}
+    with TestClient(create_app()) as client:
+        assert client.post("/api/chat", json={**request, "message": "初次聊天"}).status_code == 200
+
+    graph = build_graph()
+    with TestClient(create_app()) as restarted:
+        history = restarted.get("/api/chat/restart/history", params={"user_id": "owner"})
+        assert history.status_code == 200
+        assert [message["content"] for message in history.json()["messages"]] == ["初次聊天", "fake-reply"]
+        assert restarted.post("/api/chat", json={**request, "message": "接着聊"}).status_code == 200
+
+    assert [message.content for message in fake.chat_inputs[-1][1:]] == ["初次聊天", "fake-reply", "接着聊"]

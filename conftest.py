@@ -4,14 +4,20 @@
 #
 # 共用的假模型在这里定义，测试期间替换真实客户端入口。
 
+from contextlib import ExitStack, contextmanager
 from hashlib import shake_256
 from unittest.mock import Mock
+from uuid import uuid4
 
+import psycopg
 import pytest
 from langchain_core.messages import AIMessage
+from psycopg import sql
+from psycopg.conninfo import conninfo_to_dict
 
 from app.agent.graph import build_graph
 from app.agent.intent import INTENT_NORMAL, IntentResult
+from app.core import db
 from app.rag.embedder import EMBEDDING_DIMENSIONS
 
 
@@ -50,6 +56,51 @@ def fake_gap_recorder(monkeypatch):
     record = Mock(return_value=True)
     monkeypatch.setattr("app.agent.tools.record_knowledge_gap", record)
     return record
+
+
+@pytest.fixture(scope="module")
+def local_db_connection():
+    """只连接显式配置的本机 PostgreSQL，模块内复用测试连接。"""
+    url = db.get_settings().database_url.get_secret_value()
+    try:
+        options = conninfo_to_dict(url)
+    except psycopg.ProgrammingError:
+        pytest.skip("DATABASE_URL 格式无效，跳过 PostgreSQL 集成测试。")
+
+    loopback = {"localhost", "127.0.0.1", "::1"}
+    if (
+        options.get("host") not in loopback
+        or options.get("hostaddr", "127.0.0.1") not in loopback
+        or "service" in options
+    ):
+        pytest.skip("集成测试需要指向本机 PostgreSQL 的 DATABASE_URL。")
+
+    with ExitStack() as stack:
+        try:
+            connection = stack.enter_context(db.get_connection())
+        except psycopg.OperationalError:
+            pytest.skip("无法连接本机 PostgreSQL，跳过集成测试。")
+        connection.autocommit = True
+        yield connection
+
+
+@pytest.fixture
+def isolated_db(local_db_connection, monkeypatch):
+    """给每项测试单独的 schema，写入和清理均局限于该 schema。"""
+    schema = sql.Identifier(f"test_talkmate_{uuid4().hex}")
+    local_db_connection.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
+
+    @contextmanager
+    def isolated_connection():
+        with local_db_connection.transaction():
+            local_db_connection.execute(sql.SQL("SET LOCAL search_path TO {}").format(schema))
+            yield local_db_connection
+
+    monkeypatch.setattr(db, "get_connection", isolated_connection)
+    try:
+        yield isolated_connection
+    finally:
+        local_db_connection.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(schema))
 
 
 class FakeLLM:

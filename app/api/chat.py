@@ -1,31 +1,41 @@
-"""聊天接口：把 LangGraph 图暴露为 HTTP 服务（第一阶段的用户入口）。
+"""提供聊天和历史接口，以已提交的会话消息恢复多轮对话。"""
 
-业务目的：
-- POST /api/chat     发送一条消息，拿到回复。同一 thread_id 的请求共享上下文
-- GET  /api/chat/{thread_id}/history  查会话历史（前端渲染用）
+from contextlib import contextmanager
+from typing import Annotated
+from uuid import uuid4
 
-接口层只做"协议转换 + 异常出口"，业务逻辑全部在图里——
-这是保持 Agent 层与传输层解耦的关键：将来加 WebSocket/SSE 流式接口时，
-图这一侧零改动。
-"""
-
-from fastapi import APIRouter, HTTPException
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from fastapi import APIRouter, HTTPException, Path, Query
+from langchain_core.messages import AIMessage, HumanMessage
 from pydantic import BaseModel, Field
 
 from app.agent.graph import get_chat_graph
+from app.agent.intent import INTENT_CHAT_ANALYSIS
+from app.chat.store import (
+    ChatStorageUnavailable,
+    SessionChanged,
+    SessionNotFound,
+    append_turn,
+    read_history,
+)
 
 router = APIRouter(prefix="/api", tags=["chat"])
+_POSTGRES_TEXT = r"^[^\x00]+$"
 
 
 class ChatRequest(BaseModel):
-    message: str = Field(
-        min_length=1, max_length=4000, description="用户消息，不能为空"
-    )
+    message: str = Field(min_length=1, max_length=4000, pattern=_POSTGRES_TEXT, description="用户消息")
     thread_id: str = Field(
         min_length=1,
         max_length=128,
+        pattern=_POSTGRES_TEXT,
         description="会话ID（前端生成，如 UUID）；同一ID的多次请求共享上下文",
+    )
+    user_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=128,
+        pattern=_POSTGRES_TEXT,
+        description="本地演示用的会话归属标识；可省略进行匿名聊天",
     )
 
 
@@ -51,47 +61,70 @@ def _as_text(content) -> str:
     return content if isinstance(content, str) else str(content)
 
 
+@contextmanager
+def _translate_storage_errors():
+    """把会话数据层的可预期异常转为 HTTP 响应。"""
+    try:
+        yield
+    except SessionNotFound as exc:
+        raise HTTPException(status_code=404, detail="会话不存在") from exc
+    except SessionChanged as exc:
+        raise HTTPException(status_code=409, detail="会话已更新，请重发本轮消息") from exc
+    except ChatStorageUnavailable as exc:
+        raise HTTPException(status_code=503, detail="聊天记录暂时不可用，请稍后再试") from exc
+
+
 @router.post("/chat", response_model=ChatResponse)
 def chat(req: ChatRequest) -> ChatResponse:
-    """发送一条消息并获取回复。
+    """用已提交的聊天历史生成回复，随后保存完整的问答对。"""
+    with _translate_storage_errors():
+        snapshot = read_history(req.thread_id, req.user_id)
+    messages = [
+        HumanMessage(content=message.content) if message.role == "user" else AIMessage(content=message.content)
+        for message in snapshot.messages
+    ]
+    messages.append(HumanMessage(content=req.message))
 
-    已知限制（第一阶段）：每次请求会串行发起多次模型调用，
-    响应时间可能达数十秒；流式输出与提速优化留待后续阶段。
-    """
     graph = get_chat_graph()
-    config = {"configurable": {"thread_id": req.thread_id}}
+    run_id = uuid4().hex
+    config = {"configurable": {"thread_id": run_id}}
     try:
-        result = graph.invoke(
-            {"messages": [HumanMessage(content=req.message)]}, config
-        )
+        result = graph.invoke({"messages": messages}, config)
+        last = result["messages"][-1]
+        if not isinstance(last, AIMessage) or last.tool_calls:
+            raise RuntimeError("图未生成可见的助手回复")
+        reply = _as_text(last.content)
     except Exception as exc:
         # 统一异常出口：模型/网络错误转 502，内部细节不暴露给客户端
         raise HTTPException(
             status_code=502, detail="AI 服务暂时不可用，请稍后再试"
         ) from exc
+    finally:
+        # 临时检查点只供本轮图内工具循环使用；下轮从 PostgreSQL 恢复已提交消息。
+        graph.checkpointer.delete_thread(run_id)
 
-    last = result["messages"][-1]
+    intent = result.get("intent")
+    # 聊天分析入口可能包含用户粘贴的外部对话，暂不写入普通会话记录。
+    if intent != INTENT_CHAT_ANALYSIS:
+        with _translate_storage_errors():
+            append_turn(req.thread_id, req.user_id, snapshot.revision, req.message, reply)
     return ChatResponse(
-        reply=_as_text(last.content),
+        reply=reply,
         thread_id=req.thread_id,
-        intent=result.get("intent"),
+        intent=intent,
         next_action=result.get("next_action"),
     )
 
 
 @router.get("/chat/{thread_id}/history", response_model=HistoryResponse)
-def history(thread_id: str) -> HistoryResponse:
-    """查询某会话的对话历史（不含工具调用等中间消息）。"""
-    graph = get_chat_graph()
-    state = graph.get_state({"configurable": {"thread_id": thread_id}})
-    values = state.values or {}
-
-    items = []
-    for m in values.get("messages", []):
-        if isinstance(m, ToolMessage):
-            continue  # 工具中间结果不暴露给前端
-        if isinstance(m, AIMessage) and m.tool_calls:
-            continue  # 请求调用工具但还没拿到结果的中间消息
-        role = "assistant" if isinstance(m, AIMessage) else "user"
-        items.append(HistoryMessage(role=role, content=_as_text(m.content)))
-    return HistoryResponse(thread_id=thread_id, messages=items)
+def history(
+    thread_id: Annotated[str, Path(min_length=1, max_length=128, pattern=_POSTGRES_TEXT)],
+    user_id: Annotated[str | None, Query(min_length=1, max_length=128, pattern=_POSTGRES_TEXT)] = None,
+) -> HistoryResponse:
+    """按会话及归属读取已提交、可在前端展示的聊天消息。"""
+    with _translate_storage_errors():
+        snapshot = read_history(thread_id, user_id)
+    return HistoryResponse(
+        thread_id=thread_id,
+        messages=[HistoryMessage(role=message.role, content=message.content) for message in snapshot.messages],
+    )

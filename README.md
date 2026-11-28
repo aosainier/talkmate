@@ -20,7 +20,8 @@ uv sync
 # 3. 跑测试
 uv run pytest
 
-# 4. 启动服务
+# 4. 配好 .env 中的 DATABASE_URL 后，初始化数据库并启动服务
+uv run python -c "from app.core.db import init_db; init_db()"
 uv run uvicorn app.main:app --reload
 ```
 
@@ -61,7 +62,7 @@ uv run python -c "from app.core.db import check_connection; print(check_connecti
 uv run python -c "from app.core.db import init_db; init_db()"
 ```
 
-`get_connection()` 用 Psycopg 3 在数据库操作时建立连接，并在操作结束后关闭。`init_db()` 已随步骤 10 更新为创建 `knowledge_documents` 和 `knowledge_chunks`。如果库里有步骤 8 的基础片段表，初始化会将其另存为 `knowledge_chunks_step8`。FastAPI 启动和现有聊天流程无需数据库。
+`get_connection()` 用 Psycopg 3 在数据库操作时建立连接，并在操作结束后关闭。`init_db()` 已随步骤 10 更新为创建 `knowledge_documents` 和 `knowledge_chunks`。如果库里有步骤 8 的基础片段表，初始化会将其另存为 `knowledge_chunks_step8`。从步骤 15 起，聊天和历史接口使用已初始化的 PostgreSQL。
 
 `uv run pytest -rs` 默认运行离线测试。需要测试本机数据库时，在 PowerShell 中执行：
 
@@ -126,4 +127,16 @@ uv run python scripts/list_gaps.py --limit 20
 
 内部检索与 Tavily 都完成查询且没有可用结果时，`search_web_resources` 会把本轮检索主题写入 `knowledge_gaps`。同一来源的未解决主题重复出现时只保留一条待处理记录。服务故障仅影响本轮资料查询。公网搜索内容供本轮回答参考，入库仍需经过审核。
 
-第二～第五阶段的开发交接说明见 [docs/HANDOFF-PHASE2-5.md](docs/HANDOFF-PHASE2-5.md)（交给其他 AI 助手逐步执行，每阶段完成后回炉复查）。
+### 第三阶段：Memory 与业务功能
+
+- [x] 步骤 15：持久化会话与归属校验
+- [ ] 步骤 16：经用户确认的个人 Memory
+- [ ] 步骤 17～23：复盘、分析、评分、模拟练习、跟进、成长轨迹与整体验收
+
+#### 步骤 15 本地验证
+
+运行快速开始里的初始化命令，为现有数据库增加 `users`、`chat_sessions` 和 `chat_messages`。`POST /api/chat` 可以在请求体里传 `user_id`。例如发送 `{"thread_id":"demo-session-1","user_id":"demo-user","message":"你好"}` 后，使用 `GET /api/chat/demo-session-1/history?user_id=demo-user` 读取聊天记录。省略 `user_id` 可以继续使用匿名会话，读取时也省略它。会话首次保存时确定归属，后续归属不匹配的读写返回 `404`。当前 `user_id` 由客户端传入，仅作为本地 Demo 的会话归属标识。
+
+PostgreSQL 保存完整的用户提问与助手回复。LangGraph 检查点用于单轮中间状态，每轮会从已保存的历史恢复上下文。模型失败时返回 `502`，数据库不可用时返回 `503`。如果生成期间另一轮已更新同一个会话，后提交的请求返回 `409`，调用方可以重新发送该轮消息。进入聊天分析占位流程的输入会跳过保存。
+
+第二～第五阶段的开发交接说明见 [docs/HANDOFF-PHASE2-5.md](docs/HANDOFF-PHASE2-5.md)。
