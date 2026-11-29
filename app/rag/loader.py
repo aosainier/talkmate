@@ -18,6 +18,7 @@ class LoadedDocument:
     title: str
     category: str
     content: str
+    source: str | None = None
 
 
 def load_directory(
@@ -35,7 +36,7 @@ def load_directory(
     for file in sorted(directory.rglob("*")):
         if file.suffix.lower() not in {".md", ".txt"} or not file.is_file():
             continue
-        document = _load_document(file)
+        document = load_document(file)
         if document is None:
             if on_skip is not None:
                 on_skip(file)
@@ -47,7 +48,8 @@ def load_directory(
     return documents
 
 
-def _load_document(path: Path) -> LoadedDocument | None:
+def load_document(path: Path) -> LoadedDocument | None:
+    """读取一篇本地知识文档，保留声明的资料来源。"""
     lines = path.read_text(encoding="utf-8-sig").splitlines()
     metadata = {}
 
@@ -79,4 +81,5 @@ def _load_document(path: Path) -> LoadedDocument | None:
         title=metadata.get("title") or path.stem,
         category=metadata.get("category", ""),
         content=content,
+        source=metadata.get("source_url") or metadata.get("source") or None,
     )

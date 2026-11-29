@@ -18,6 +18,7 @@ from app.rag.loader import LoadedDocument, load_directory
 # 当前种子库中，三个已知主题的首位命中约 0.69～0.72，三个库外问题最高约 0.49。
 # 先用 0.60 作为采纳阈值，后续随知识库扩大再用更多样本校准。
 MIN_KNOWLEDGE_SCORE = 0.60
+SUPPLEMENT_DOC_PREFIX = "gap-supplement-"
 
 
 @dataclass(frozen=True)
@@ -83,7 +84,7 @@ def record_knowledge_gap(question: str, *, source: str) -> bool:
         raise KnowledgeGapStoreError("无法写入知识缺口。") from exc
 
 
-def list_knowledge_gaps(limit: int = 50) -> list[KnowledgeGap]:
+def list_knowledge_gaps(limit: int = 50, *, only_open: bool = False) -> list[KnowledgeGap]:
     """按新增顺序倒序查看最近的知识缺口和处理状态。"""
     if limit <= 0:
         return []
@@ -92,9 +93,10 @@ def list_knowledge_gaps(limit: int = 50) -> list[KnowledgeGap]:
             rows = connection.execute(
                 """
                 SELECT id, question, source, status, created_at
-                FROM knowledge_gaps ORDER BY id DESC LIMIT %s
+                FROM knowledge_gaps WHERE (NOT %s OR status = 'open')
+                ORDER BY id DESC LIMIT %s
                 """,
-                (limit,),
+                (only_open, limit),
             ).fetchall()
     except (DatabaseNotConfiguredError, psycopg.Error) as exc:
         raise KnowledgeGapStoreError("无法读取知识缺口。") from exc
@@ -157,6 +159,9 @@ def ingest_directory(path: str | Path, embedder: Embedder) -> IngestReport:
     documents = load_directory(path, on_skip=skipped.append)
     if not documents:
         return IngestReport(0, 0, len(skipped))
+    for document in documents:
+        if document.source or document.doc_id.lower().startswith(SUPPLEMENT_DOC_PREFIX):
+            raise IngestError(f"文档「{document.doc_id}」须通过公共知识补充流程审核后发布。")
 
     try:
         init_db()
@@ -168,21 +173,27 @@ def ingest_directory(path: str | Path, embedder: Embedder) -> IngestReport:
     embed_model = get_settings().embedding_model
     chunk_count = 0
     for document in documents:
-        chunks = chunk_document(document)
+        chunks, vectors = embed_document(document, embedder)
         try:
-            vectors = embedder.embed_texts(chunks)
-        except EmbeddingError as exc:
-            raise IngestError(f"文档「{document.doc_id}」向量化失败。{exc}") from exc
-
-        _validate_vectors(document.doc_id, chunks, vectors)
-        try:
-            _write_document(document, chunks, vectors, embed_model)
+            with get_connection() as connection:
+                write_document(connection, document, chunks, vectors, embed_model)
         except psycopg.Error as exc:
             raise IngestError(f"文档「{document.doc_id}」写入 PostgreSQL 失败。") from exc
 
         chunk_count += len(chunks)
 
     return IngestReport(len(documents), chunk_count, len(skipped))
+
+
+def embed_document(document: LoadedDocument, embedder: Embedder) -> tuple[list[str], list[list[float]]]:
+    """切分并向量化整篇文档，确认片段和向量齐全后供调用方写库。"""
+    chunks = chunk_document(document)
+    try:
+        vectors = embedder.embed_texts(chunks)
+    except EmbeddingError as exc:
+        raise IngestError(f"文档「{document.doc_id}」向量化失败。{exc}") from exc
+    _validate_vectors(document.doc_id, chunks, vectors)
+    return chunks, vectors
 
 
 def _validate_vectors(doc_id: str, chunks: list[str], vectors: list[list[float]]) -> None:
@@ -198,19 +209,26 @@ def _validate_vectors(doc_id: str, chunks: list[str], vectors: list[list[float]]
             raise IngestError(f"文档「{doc_id}」片段 {index} 的向量含无效数值。")
 
 
-def _write_document(
+def write_document(
+    connection: psycopg.Connection,
     document: LoadedDocument,
     chunks: list[str],
     vectors: list[list[float]],
     embed_model: str,
-) -> None:
-    with get_connection() as connection, connection.cursor() as cursor:
+    *,
+    replace_existing: bool = True,
+) -> int:
+    """在调用方提供的事务里写入整篇文档，并返回数据库文档 ID。"""
+    upsert = (
+        "ON CONFLICT (doc_id) DO UPDATE SET title = EXCLUDED.title, category = EXCLUDED.category"
+        if replace_existing else ""
+    )
+    with connection.cursor() as cursor:
         cursor.execute(
-            """
+            f"""
             INSERT INTO knowledge_documents (doc_id, title, category)
             VALUES (%s, %s, %s)
-            ON CONFLICT (doc_id) DO UPDATE
-            SET title = EXCLUDED.title, category = EXCLUDED.category
+            {upsert}
             RETURNING id
             """,
             (document.doc_id, document.title, document.category),
@@ -236,3 +254,4 @@ def _write_document(
             "DELETE FROM knowledge_chunks WHERE document_pk = %s AND chunk_index >= %s",
             (document_pk, len(chunks)),
         )
+        return document_pk

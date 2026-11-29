@@ -45,6 +45,7 @@ def fake_embedder(monkeypatch):
     monkeypatch.setattr("app.rag.embedder.get_embedder", lambda: fake)
     monkeypatch.setattr("app.rag.store.get_embedder", lambda: fake)
     monkeypatch.setattr("app.rag.public_cases.get_embedder", lambda: fake)
+    monkeypatch.setattr("app.rag.supplements.get_embedder", lambda: fake)
     monkeypatch.setattr("scripts.ingest_knowledge.get_embedder", lambda: fake)
     return fake
 

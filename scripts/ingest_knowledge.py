@@ -16,9 +16,12 @@ from app.rag.store import IngestError, ingest_directory  # noqa: E402
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", nargs="?", type=Path, default=KNOWLEDGE_DIR, help="知识文档目录")
+    parser.add_argument("--trusted-local", action="store_true", help="确认自定义目录中的未标注资料均为可信本地资料")
     args = parser.parse_args()
 
     try:
+        if args.path.resolve() != KNOWLEDGE_DIR.resolve() and not args.trusted_local:
+            raise IngestError("自定义目录仅供可信本地资料使用，请确认来源后加 --trusted-local。外部资料须走审核流程。")
         report = ingest_directory(args.path, get_embedder())
     except (OSError, ValueError, EmbeddingError, IngestError) as exc:
         print(f"入库失败：{exc}", file=sys.stderr)

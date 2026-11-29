@@ -90,6 +90,29 @@ def init_db() -> None:
         )
         connection.execute(
             """
+            CREATE TABLE IF NOT EXISTS knowledge_supplements (
+                id BIGSERIAL PRIMARY KEY,
+                gap_id BIGINT NOT NULL REFERENCES knowledge_gaps(id),
+                title TEXT NOT NULL,
+                category TEXT NOT NULL,
+                content TEXT NOT NULL,
+                source_kind TEXT NOT NULL CHECK (source_kind IN ('local', 'external')),
+                source_ref TEXT NOT NULL,
+                content_hash TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                reviewed_by TEXT,
+                reviewed_at TIMESTAMPTZ,
+                published_document_pk INTEGER UNIQUE REFERENCES knowledge_documents(id),
+                published_at TIMESTAMPTZ,
+                UNIQUE (gap_id, content_hash),
+                CHECK ((reviewed_by IS NULL) = (reviewed_at IS NULL)),
+                CHECK ((published_document_pk IS NULL) = (published_at IS NULL)),
+                CHECK (published_at IS NULL OR reviewed_at IS NOT NULL)
+            )
+            """
+        )
+        connection.execute(
+            """
             CREATE TABLE IF NOT EXISTS users (
                 id TEXT PRIMARY KEY,
                 created_at TIMESTAMPTZ NOT NULL DEFAULT now()

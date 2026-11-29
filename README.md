@@ -95,6 +95,8 @@ uv run python scripts/ingest_knowledge.py
 
 默认读取 `data/knowledge/`。三份种子文档应写入五个片段，向量以 `JSONB` 保存，并记录 `dim` 和 `embed_model`。重跑会按文档 ID 和片段序号覆盖当前内容，同一文档缩短时会清理旧尾块。
 
+自定义目录用于可信本地资料，执行时加 `--trusted-local`。外部资料使用下文的[知识补充审核流程](#步骤-27-知识库持续完善)。
+
 ```sql
 SELECT d.doc_id, count(*) AS chunks, c.dim, c.embed_model
 FROM knowledge_documents d JOIN knowledge_chunks c ON c.document_pk = d.id
@@ -167,7 +169,7 @@ PostgreSQL 保存完整的用户提问与助手回复。LangGraph 检查点用�
 - [x] 步骤 24：独立 MCP 工具服务
 - [x] 步骤 25：LangGraph 接入 MCP 工具，保留本地调用
 - [x] 步骤 26：公共经验案例库与授权、脱敏、人工审核
-- [ ] 步骤 27：知识库持续完善流程
+- [x] 步骤 27：知识缺口补充、人工审核与发布
 
 #### 步骤 24 本地验证
 
@@ -225,5 +227,33 @@ uv run python -c "from app.core.db import init_db; init_db()"
    ```
 
 聊天只把相关的已批准摘要交给建议节点作备选思路。个人记忆原文与归属信息留在原表。测试使用本机隔离数据库和离线替身，运行 `uv run --locked --offline pytest tests/test_public_cases.py -q` 验收。
+
+#### 步骤 27 知识库持续完善
+
+运行 `init_db()` 创建补充资料表。具备本机项目和数据库访问权限的操作者可按下列流程补齐缺口。
+
+1. 查看待补充缺口。选择一条缺口，准备一份 UTF-8 Markdown 或纯文本，写明与缺口相关、可核实的沟通建议。使用 `--source-url` 记录外部来源，或使用 `--local-source` 记录可信的本地资料名称。下列数字为示例，以命令输出的实际 ID 为准。
+
+   ```powershell
+   uv run python scripts/list_gaps.py --open
+   uv run python -m scripts.knowledge_supplements stage 1 "summary.md" --source-url "https://example.org/communication"
+   ```
+
+2. 审核人查看数据库中的资料快照，核对来源、准确性、适用范围和与缺口的对应关系，并检查隐私与引用。确认后记录审核人。修改文件后重新暂存，取得新的资料 ID。
+
+   ```powershell
+   uv run python -m scripts.knowledge_supplements show 1
+   uv run python -m scripts.knowledge_supplements approve 1 --reviewer "审核员"
+   ```
+
+3. 发布已审核资料。此操作调用当前 Embedding 模型，并在同一个数据库事务里写入文档、向量和发布记录，将缺口标为 `resolved`。发布失败时审核记录保留，缺口仍为 `open`，可重试。
+
+   ```powershell
+   uv run python -m scripts.knowledge_supplements publish 1
+   ```
+
+检索使用现有知识查询工具。资料来源、审核人和发布文档可通过 `knowledge_supplements` 记录追溯。外部来源由命令参数或文档元数据声明，普通目录导入以操作者确认的本地来源为准。
+
+离线验收使用 `uv run --locked --offline pytest tests/test_knowledge_supplements.py -q`。
 
 第二～第五阶段的开发交接说明见 [docs/HANDOFF-PHASE2-5.md](docs/HANDOFF-PHASE2-5.md)。

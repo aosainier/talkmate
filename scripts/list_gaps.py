@@ -13,12 +13,13 @@ from app.rag.store import KnowledgeGapStoreError, list_knowledge_gaps  # noqa: E
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--limit", type=int, default=50, help="最多显示的记录数")
+    parser.add_argument("--open", action="store_true", help="仅显示待补充的缺口")
     args = parser.parse_args()
     if args.limit <= 0:
         parser.error("--limit 必须为正整数")
 
     try:
-        gaps = list_knowledge_gaps(args.limit)
+        gaps = list_knowledge_gaps(args.limit, only_open=args.open)
     except KnowledgeGapStoreError as exc:
         print(f"{exc} 请先确认 PostgreSQL 可用并运行 init_db()。", file=sys.stderr)
         return 1
