@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 from app.agent import mcp_client
 from app.agent.graph import get_chat_graph
+from app.core.db import connection_scope
 from app.agent.intent import INTENT_CHAT_ANALYSIS
 from app.agent.memory import extract_observation
 from app.chat.store import (
@@ -129,32 +130,34 @@ def _translate_storage_errors():
 @router.post("/chat", response_model=ChatResponse)
 def chat(req: ChatRequest) -> ChatResponse:
     """用已提交的聊天历史生成回复，随后保存完整的问答对。"""
-    with _translate_storage_errors():
-        snapshot = read_history(req.thread_id, req.user_id)
+    # 读阶段共享一次池连接获取（性能任务 3）：历史/记忆/摘要/轨迹/进行中练习
+    # 在 connection_scope 内复用同一条连接，数据库不可用时逐查询自行降级。
     observations = []
     score_history = []
     growth_records = []
-    if req.user_id is not None:
+    with _translate_storage_errors(), connection_scope():
+        snapshot = read_history(req.thread_id, req.user_id)
+        if req.user_id is not None:
+            try:
+                observations = _read_confirmed_memory(req.user_id, req.message)
+            except MemoryStorageUnavailable:
+                logger.warning("本轮个人记忆读取失败。")
+            try:
+                score_history = load_score_digest(req.user_id)
+            except ChatStorageUnavailable:
+                # 摘要读取失败只影响本轮长期评分的可用性，不影响普通聊天
+                logger.warning("本轮评分历史读取失败。")
+            try:
+                growth_records = load_growth_timeline(req.user_id)
+            except ChatStorageUnavailable:
+                # 成长记录读取失败只影响轨迹展示，不影响普通聊天
+                logger.warning("本轮成长记录读取失败。")
         try:
-            observations = _read_confirmed_memory(req.user_id, req.message)
-        except MemoryStorageUnavailable:
-            logger.warning("本轮个人记忆读取失败。")
-        try:
-            score_history = load_score_digest(req.user_id)
+            # 进行中的模拟练习按会话注入（调用前归属已由 read_history 校验）
+            active_simulation = load_active_simulation(req.thread_id)
         except ChatStorageUnavailable:
-            # 摘要读取失败只影响本轮长期评分的可用性，不影响普通聊天
-            logger.warning("本轮评分历史读取失败。")
-        try:
-            growth_records = load_growth_timeline(req.user_id)
-        except ChatStorageUnavailable:
-            # 成长记录读取失败只影响轨迹展示，不影响普通聊天
-            logger.warning("本轮成长记录读取失败。")
-    try:
-        # 进行中的模拟练习按会话注入（调用前归属已由 read_history 校验）
-        active_simulation = load_active_simulation(req.thread_id)
-    except ChatStorageUnavailable:
-        logger.warning("本轮模拟练习状态读取失败。")
-        active_simulation = None
+            logger.warning("本轮模拟练习状态读取失败。")
+            active_simulation = None
     messages = [
         HumanMessage(content=message.content) if message.role == "user" else AIMessage(content=message.content)
         for message in snapshot.messages

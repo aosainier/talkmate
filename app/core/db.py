@@ -1,9 +1,13 @@
 """管理 PostgreSQL 连接，初始化知识库、会话、个人记忆和公共案例等业务表。"""
 
+import sys
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 
 import psycopg
+from psycopg_pool import ConnectionPool
 
 from app.core.config import get_settings
 
@@ -11,20 +15,98 @@ from app.core.config import get_settings
 # 串行化 TalkMate 的建表和旧表升级，避免并发初始化同时修改表结构。
 _SCHEMA_LOCK = 4_841_097_685_522_120_014
 
+# 进程级连接池单例（性能任务 3）：一轮聊天原本要 5~8 次短连接握手（每次数百 ms），
+# 改为进程内复用池连接。懒创建，首次使用时才连库。
+_POOL: ConnectionPool | None = None
+_POOL_LOCK = threading.Lock()
+
+# 读阶段作用域：作用域内的 get_connection 复用同一条池连接，
+# 一轮聊天因此只发生 2 次连接获取（读阶段 1 次 + 提交 1 次）。
+_SHARED_CONNECTION: ContextVar[psycopg.Connection | None] = ContextVar(
+    "talkmate_shared_connection", default=None
+)
+
 
 class DatabaseNotConfiguredError(RuntimeError):
     """调用数据库功能前需要配置 DATABASE_URL。"""
 
 
+def _database_url() -> str:
+    return get_settings().database_url.get_secret_value().strip()
+
+
+def _reset_connection_state(connection: psycopg.Connection) -> None:
+    """归还连接前恢复默认会话状态，避免借用方遗留设置影响下一个使用者。"""
+    connection.autocommit = False
+
+
+def _get_pool() -> ConnectionPool:
+    """返回进程级连接池（懒创建）；DATABASE_URL 未配置时保持既有错误语义。"""
+    global _POOL
+    if _POOL is None:
+        database_url = _database_url()
+        if not database_url:
+            raise DatabaseNotConfiguredError("请先在 .env 中配置 DATABASE_URL。")
+        with _POOL_LOCK:
+            if _POOL is None:
+                _POOL = ConnectionPool(
+                    database_url,
+                    min_size=1,
+                    max_size=8,
+                    name="talkmate",
+                    open=False,
+                    kwargs={"connect_timeout": 3},
+                    check=ConnectionPool.check_connection,
+                    reset=_reset_connection_state,
+                )
+                _POOL.open()
+    return _POOL
+
+
+def _open_pooled_connection():
+    """从池中取一条连接的统一入口（测试的连接获取计数桩替换点）。"""
+    return _get_pool().connection(timeout=3)
+
+
 @contextmanager
 def get_connection() -> Iterator[psycopg.Connection]:
-    """按需连接 PostgreSQL，正常退出时提交，出错则回滚，最后关闭连接。"""
-    database_url = get_settings().database_url.get_secret_value().strip()
-    if not database_url:
-        raise DatabaseNotConfiguredError("请先在 .env 中配置 DATABASE_URL。")
+    """从进程级连接池取连接（读阶段作用域内复用同一连接），用完归还。
 
-    with psycopg.connect(database_url, connect_timeout=3) as connection:
+    事务语义与原短连接一致：正常退出提交、出错回滚
+    （psycopg_pool 的 connection 上下文提供相同保证）。
+    """
+    if not _database_url():
+        raise DatabaseNotConfiguredError("请先在 .env 中配置 DATABASE_URL。")
+    shared = _SHARED_CONNECTION.get()
+    if shared is not None:
+        yield shared
+        return
+    with _open_pooled_connection() as connection:
         yield connection
+
+
+@contextmanager
+def connection_scope() -> Iterator[None]:
+    """读阶段作用域：内部的多次 get_connection 共享一次连接获取。
+
+    数据库不可用（未配置或池获取失败）时退化为各查询自行获取，
+    由各 store 函数的既有错误翻译兜底，不改变调用方可见的行为。
+    """
+    if _SHARED_CONNECTION.get() is not None:
+        yield  # 已处于作用域内（嵌套调用），不再重复设置
+        return
+    try:
+        pooled = _open_pooled_connection()
+        connection = pooled.__enter__()
+    except Exception:
+        yield
+        return
+    token = _SHARED_CONNECTION.set(connection)
+    try:
+        yield
+    finally:
+        _SHARED_CONNECTION.reset(token)
+        pooled.__exit__(*sys.exc_info())
 
 
 def init_db() -> None:

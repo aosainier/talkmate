@@ -12,6 +12,7 @@ dependencies = [
     "psycopg[binary]>=3.2,<4",
     "mcp>=1.12,<2",
     "langchain-mcp-adapters>=0.2,<1",
+    "psycopg-pool>=3.3.3",
 ]
 
 [dependency-groups]

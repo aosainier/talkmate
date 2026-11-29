@@ -82,9 +82,24 @@ def fake_gap_recorder(monkeypatch):
     return record
 
 
+@pytest.fixture(autouse=True)
+def offline_db_pool(monkeypatch):
+    """单元测试不使用进程级连接池：池入口快速失败。
+
+    API 层的读阶段作用域会因此退化为"逐查询自行获取"，未打桩的存储函数
+    由各自既有的 DatabaseNotConfiguredError -> 不可用异常翻译兜底。
+    连接池的真实行为由 test_db.py 的专用集成测试验证。
+    """
+
+    def _no_pool():
+        raise db.DatabaseNotConfiguredError("单元测试不使用连接池。")
+
+    monkeypatch.setattr(db, "_get_pool", _no_pool)
+
+
 @pytest.fixture(scope="module")
 def local_db_connection():
-    """只连接显式配置的本机 PostgreSQL，模块内复用测试连接。"""
+    """只连接显式配置的本机 PostgreSQL，模块内复用测试连接（脚手架直连，不经池）。"""
     url = db.get_settings().database_url.get_secret_value()
     try:
         options = conninfo_to_dict(url)
@@ -101,7 +116,7 @@ def local_db_connection():
 
     with ExitStack() as stack:
         try:
-            connection = stack.enter_context(db.get_connection())
+            connection = stack.enter_context(psycopg.connect(url, connect_timeout=3))
         except psycopg.OperationalError:
             pytest.skip("无法连接本机 PostgreSQL，跳过集成测试。")
         connection.autocommit = True
