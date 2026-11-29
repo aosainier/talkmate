@@ -1,0 +1,115 @@
+# TalkMate 性能优化待办（步骤 19~28 验收产出，2026-11-29）
+
+> **使用方式**：交给 AI 助手按 P0 → P1 → P2 顺序执行，每个任务一个独立提交。
+> **铁律**（与 HANDOFF-PHASE2-5.md 第 0.4 节一致）：测试全离线（FakeLLM/FakeEmbedder 计数断言）、
+> 新增 get_llm/get_embedder 消费模块必须补 conftest patch、关键规则程序控制、每步一个 commit。
+
+## 验收时的确认基线（不要误改的"合格项"）
+
+- 工厂单例（get_llm/get_embedder/get_chat_graph/get_memory_review_graph）全部 lru_cache，无人绕过；
+- 检查点无泄漏：聊天图/审核图的一轮一 run_id + finally delete_thread 已到位；
+- 检索按 embed_model + dim 过滤正确；全部端点为同步 def（线程池），无 time.sleep；
+- 新表索引总体覆盖良好（simulations_one_active_per_thread 部分唯一约束等）。
+
+## 当前基线指标（优化后对照）
+
+- 全量测试：183 过 1 跳过，约 58s（主因：每个 DB 测试建/删 schema + 2 个 MCP 子进程测试约 10s）；
+- 一轮"问题解决"聊天：串行 4+ 次 LLM 往返、5~8 次数据库短连接、同主题 embed 两次。
+
+---
+
+## P0 立即做（低改动、每轮都省）
+
+### 任务 1：查询嵌入缓存 + 消除同轮双 embed
+
+- 问题：`app/agent/tools.py:82-89` 对同一主题词先 `_search_relevant_knowledge`（embed 一次）
+  再 `search_public_cases`（对同一文本再 embed 一次），串行双份 API 调用。
+- 改法：`app/rag/embedder.py` 新增 `embed_query(text: str)` 带 `@lru_cache(maxsize=256)`；
+  `search_public_cases` 增加可选参数接受 `search_knowledge` 已算出的向量（或提取公共
+  `_embed_query_cached` 供两处调用）。
+- **验收**：FakeEmbedder 计数断言——同一主题连续两次工具调用只发生 1 次向量化。
+
+### 任务 2：程序规则短路 LLM 判断链
+
+- 2a 模拟轮：`app/agent/simulation.py` 的 `_normalize_action` 别名表已存在——
+  节点先用程序关键词预判（结束练习/暂停/怎么回/切换教练/换个场景），命中直接执行对应动作，
+  只有未命中才调 `judge_turn`（`simulation.py:276-296`）。普通 continue 轮省一次结构化调用。
+- 2b 问题解决轮：`judge_answerability`（judgments.py）与 `plan_followup`（coaching.py，
+  有 confirmed_memory 时）材料高度重叠——合并为一次结构化调用；或无记忆场景直接省略 followup 计划。
+- **验收**：普通 continue 模拟轮 LLM 调用 = 1；无记忆的问题解决轮 LLM 调用 ≤ 2（意图 + 生成）。
+
+### 任务 3：psycopg_pool 连接池替换短连接
+
+- 问题：`app/core/db.py:20-27` 每次 `psycopg.connect` 新建连接；一轮聊天串行开 5~8 个
+  （read_history / relevant_observations / score_digest / growth_timeline / active_simulation /
+  append_turn / 各存档 / 提案），握手开销数百 ms。
+- 改法：引入官方 `psycopg_pool`（`ConnectionPool`，进程级单例）；`get_connection` 从池取、
+  用完归还，保持现有 contextmanager 签名（测试的 monkeypatch 替换点不变）。
+  顺带合并 `load_score_digest` 与 `load_growth_timeline` 对 chat_scores 的重复查询
+  （`app/api/chat.py:143-148`、`app/chat/store.py` 两处），并只在意图相关时才查询。
+- **验收**：计数桩断言一轮普通聊天的数据库连接获取次数 ≤ 2；全量测试不劣化。
+
+---
+
+## P1 短期做
+
+### 任务 4：MCP 子进程长驻复用（或默认回落 internal）
+
+- 问题：`app/agent/mcp_client.py:43-58` 每次工具调用 `stdio_client` 新起 `python -m mcp_server`
+  子进程 + 新事件循环，冷启动 1~3 秒；一轮最多 3 次。
+- 改法（择一）：(a) dict[user_id, ClientSession] 长驻复用 + TTL 回收 + 异常重建；
+  (b) 默认 `tool_backend=internal`，MCP 仅作演示开关——(b) 同时消灭任务 LLM-4
+  （MCP 端重复主进程已做过的检索与搜索，`mcp_server/server.py:60-75`）。
+- **验收**：mcp 模式一轮聊天 0 次子进程冷启动；或 internal 默认下回归测试全绿。
+
+### 任务 5：_PENDING_ANALYSIS_MATERIAL 加 TTL 与条数上限
+
+- 问题：`app/api/chat.py:53` 模块级 dict 无界增长；值可含粘贴的外部聊天原文（隐私驻留风险）。
+- 改法：存 `(timestamp, text)`，写入时顺带清理过期项（TTL 30 分钟）+ 总量上限 1000 条丢最旧；
+  不引入新依赖。
+- **验收**：过期条目不再被注入；写入第 1001 条时最旧条目被淘汰。
+
+### 任务 6：会话历史截断
+
+- 问题：`app/chat/store.py:41-67` read_history 无 LIMIT；`app/agent/nodes.py` 普通聊天三个
+  节点把全部历史拼进提示词（分析/复盘有 30 条截断，普通聊天没有）→ 长会话 token 线性膨胀。
+- 改法：read_history 支持 limit 参数（默认取最近 30 条，倒序取再正序返回）；
+  三个聊天节点同样只取最近 30 条。
+- **验收**：构造 100 条历史的会话，聊天请求的模型输入消息数 ≤ 31。
+
+### 任务 7：检索过渡优化（pgvector 前的廉价版）
+
+- 改法：(a) 入库时即存归一化后的向量（`write_document` 处先 `unit_vector`），
+  检索端省掉逐候选归一化（`app/rag/store.py:136-141`、`app/rag/public_cases.py:200`）；
+  (b) 两处检索 SQL 加候选上限（如 LIMIT 500）；(c) 加 `(embed_model, dim)` 与
+  `(status, dim, embed_model)` 索引。
+- **验收**：检索结果排序与优化前一致（用固定向量数据的既有测试验证）；全表载入行数有上限。
+
+---
+
+## P2 择机做
+
+- 四个列表端点加分页（默认 LIMIT 50）：`list_reviews/list_analyses/list_scores/list_simulations`。
+- `relevant_observations`（memory/store.py:180-193）加 `(user_id, status) WHERE status='confirmed'`
+  部分索引；中期换 pg_trgm 或向量召回。
+- growth timeline 排序列加 `(user_id, created_at DESC)` 索引（chat/store.py:604-617）。
+- `web_search.py:45` 模块级复用一个 httpx.Client。
+- Dockerfile：可选移除 `PYTHONDONTWRITEBYTECODE=1`；部署文档注明单进程 uvicorn 的并发上限
+  与加 `--workers` 的方法（LLM 串行链每请求占线程数秒~数十秒）。
+- transcript 一轮重复构建 2~3 次：节点层构建一次存 State 传递（纯 CPU 小优化）。
+- 分析/复盘的"可行性判断 + 生成"在 sufficient=true 时可合并为一次调用省一个往返。
+- **测试提速**：DB 测试的 schema-per-test 改为会话级共享连接 + 每测试事务回滚，
+  全量套件从 ~58s 压回 10s 内（MCP 子进程测试约 10s 属合理保留）。
+
+---
+
+## 整批验收标准（全部完成后自检）
+
+1. `uv run pytest` 全绿全离线，耗时 ≤ 60s（或完成测试提速项后 ≤ 20s）；
+2. 一轮普通聊天（无记忆）：串行 LLM 调用 ≤ 2、DB 连接获取 ≤ 2、零重复 embed；
+3. 一轮模拟 continue：LLM 调用 = 1；
+4. 内部工具一轮知识查询只发生 1 次向量化；
+5. `_PENDING_ANALYSIS_MATERIAL` 有 TTL 与上限，外部原文依旧零落库；
+6. 每个任务一个 commit（格式：`性能N: 简述`），README 同步；
+7. 复查人将对照本文件逐条验证，重点复核 FakeEmbedder/FakeLLM 计数断言的真实性
+   （防"测试悄悄联网"与"断言恒真"）。
