@@ -260,6 +260,67 @@ def test_ambiguous_control_phrases_continue_roleplay(make_graph, text):
     assert len(fake.chat_inputs) == 1
 
 
+@pytest.mark.parametrize("text", [
+    # 长句中结束词未落在句尾 -> 不判定结束（二次加固的句尾校验）
+    "我还没准备好结束练习，再给我一点时间",
+    "结束练习这件事我们下次再聊",
+    "结束练习，顺便确认下明天的安排",
+    # 非结束指令的否定防护：可恢复动作也不该被否定句误触发
+    "先别切换教练，我想再沉浸一会儿",
+    "不用换新场景，这个就可以",
+    "别暂停，我还没说完",
+])
+def test_end_position_guard_and_command_negation_continue_roleplay(make_graph, text):
+    graph, fake = make_graph(
+        structured={**_simulation_intent(), **_review()},
+        replies=[AIMessage(content="角色内回复。")],
+    )
+    result = graph.invoke(
+        {
+            "messages": [
+                HumanMessage(content="嗨，你也来参加聚会呀？"),
+                AIMessage(content="对，我刚到。"),
+                HumanMessage(content="我也是。"),
+                AIMessage(content="你认识主办人吗？"),
+                HumanMessage(content=text),
+            ],
+            "active_simulation": _active(),
+        },
+        _cfg("guard-control"),
+    )
+
+    assert result["next_action"] == "simulation_continue"
+    assert "simulation" not in result
+    assert fake.structured_calls == {IntentResult: 1}
+
+
+@pytest.mark.parametrize("text", [
+    # 长句但结束词落在句尾 -> 正常判定结束
+    "今天状态不错，练得很开心，就练到这",
+    # 短句允许结束词后带补充语
+    "不练了，先休息",
+])
+def test_tail_and_short_end_commands_still_archive(make_graph, text):
+    graph, _ = make_graph(
+        structured={**_simulation_intent()}
+    )
+    result = graph.invoke(
+        {
+            "messages": [
+                HumanMessage(content="开始练习"),
+                AIMessage(content="好"),
+                HumanMessage(content=text),
+            ],
+            "active_simulation": _active(),
+        },
+        _cfg("tail-end"),
+    )
+
+    # 材料过少 -> 结束但不复盘；next_action 证明 end 动作已触发
+    assert result["next_action"] == "simulation_finished"
+    assert result["simulation"] == {"event": "finished", "review": None}
+
+
 def test_coach_advice_in_coach_mode(make_graph):
     graph, _ = make_graph(
         structured={**_simulation_intent()},

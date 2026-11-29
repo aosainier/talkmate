@@ -255,20 +255,27 @@ def plan_simulation(messages: list) -> SimulationPlan:
 
 # ---- 进行中：动作判断 ----
 
-# 结束会归档练习。先排除否定和疑问，再从引述之外的文字找控制指令。
+# 结束会归档练习（不可恢复），判定从严：先排除否定和疑问，再从引述之外的
+# 文字找指令；消息较长时还要求结束词落在句尾（后面只剩语气词/标点）。
 _END_BLOCKERS = ("别", "不要", "不想", "不必", "不用", "怎么", "如何", "是否", "吗", "?", "？")
 _END_KEYWORDS = ("结束练习", "不练了", "就练到这")
 _QUOTED_TEXT = re.compile(r"""“[^“”]*”|‘[^‘’]*’|「[^「」]*」|『[^『』]*』|"[^"]*"|'[^']*'""")
 _COMMAND_EDGES = " \t\r\n　，。！？；：、…,.!?;:"
 _SHORT_END_COMMAND = re.compile(r"就到这(?:儿|里)?(?:吧|了)?")
+# 消息长度超过该值时，结束词后面必须只剩语气词/标点才判定结束
+_END_COMMAND_MAX_LEN = 12
+_END_SOFT_TAIL = " \t\r\n　吧了哦呀呢哈啦嗯~～，。！？；：、…,.!?;:"
 
 # 其余控制短语 -> (动作, 目标模式)。未命中时按角色内继续处理。
+# 这类动作可恢复，只排除否定词；不能复用 _END_BLOCKERS——
+# coach_advice 的「怎么回」本身含疑问词，会被误拦。
 _ACTION_KEYWORDS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("switch_mode", MODE_COACH, ("切换教练", "切到教练", "切回教练")),
     ("switch_mode", MODE_IMMERSIVE, ("切换沉浸", "切回沉浸")),
     ("new_scenario", "", ("换个场景", "换新场景")),
     ("coach_advice", "", ("暂停", "怎么回", "怎么回复", "给我点建议", "给我一些建议", "给我个建议")),
 )
+_COMMAND_BLOCKERS = ("别", "不要", "不想", "不必", "不用")
 
 
 def _is_end_command(text: str) -> bool:
@@ -276,9 +283,14 @@ def _is_end_command(text: str) -> bool:
     if any(marker in text for marker in _END_BLOCKERS):
         return False
     unquoted = _QUOTED_TEXT.sub(" ", text)
-    return any(keyword in unquoted for keyword in _END_KEYWORDS) or (
-        _SHORT_END_COMMAND.fullmatch(unquoted.strip(_COMMAND_EDGES)) is not None
-    )
+    for keyword in _END_KEYWORDS:
+        start = unquoted.rfind(keyword)
+        if start == -1:
+            continue
+        tail = unquoted[start + len(keyword):].strip(_END_SOFT_TAIL)
+        # 短句允许结束词出现在任意位置，长句要求它落在句尾
+        return not tail or len(unquoted) <= _END_COMMAND_MAX_LEN
+    return _SHORT_END_COMMAND.fullmatch(unquoted.strip(_COMMAND_EDGES)) is not None
 
 
 def judge_turn(config: dict, messages: list) -> SimulationTurn:
@@ -292,14 +304,15 @@ def judge_turn(config: dict, messages: list) -> SimulationTurn:
         return SimulationTurn(action="end", target_mode="")
 
     command = text.lstrip(_COMMAND_EDGES)
-    for action, target, keywords in _ACTION_KEYWORDS:
-        if any(keyword in text for keyword in keywords) or (
-            action == "new_scenario" and command.startswith("重新开始")
-        ):
-            mode = config.get("mode", MODE_IMMERSIVE)
-            if target and target == mode:
-                target = MODE_COACH if mode == MODE_IMMERSIVE else MODE_IMMERSIVE
-            return SimulationTurn(action=action, target_mode=target)
+    if not any(marker in text for marker in _COMMAND_BLOCKERS):
+        for action, target, keywords in _ACTION_KEYWORDS:
+            if any(keyword in text for keyword in keywords) or (
+                action == "new_scenario" and command.startswith("重新开始")
+            ):
+                mode = config.get("mode", MODE_IMMERSIVE)
+                if target and target == mode:
+                    target = MODE_COACH if mode == MODE_IMMERSIVE else MODE_IMMERSIVE
+                return SimulationTurn(action=action, target_mode=target)
     return SimulationTurn(action="continue")
 
 
