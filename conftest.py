@@ -33,6 +33,12 @@ class FakeEmbedder:
 
 
 @pytest.fixture(autouse=True)
+def internal_tool_backend(monkeypatch):
+    """普通测试使用进程内工具，MCP 用例显式开启并设置离线子进程。"""
+    monkeypatch.setattr("app.agent.mcp_client.mcp_enabled", lambda: False)
+
+
+@pytest.fixture(autouse=True)
 def fake_embedder(monkeypatch):
     """替换 Embedding 工厂及每个导入它的消费模块，避免测试触发真实请求。"""
     fake = FakeEmbedder()

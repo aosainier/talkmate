@@ -165,7 +165,7 @@ PostgreSQL 保存完整的用户提问与助手回复。LangGraph 检查点用�
 ### 第四阶段：MCP 与持续学习
 
 - [x] 步骤 24：独立 MCP 工具服务
-- [ ] 步骤 25：LangGraph 接入 MCP 工具
+- [x] 步骤 25：LangGraph 接入 MCP 工具，保留本地调用
 - [ ] 步骤 26：公共经验案例库与审核
 - [ ] 步骤 27：知识库持续完善流程
 
@@ -182,5 +182,17 @@ uv run --locked --offline pytest tests/test_mcp_server.py -q
 ```
 
 测试通过独立子进程验证 MCP 握手和工具发现。工具调用测试使用模拟外部服务和本机隔离数据库。
+
+#### 步骤 25 切换工具调用方式
+
+默认使用进程内工具。要在聊天中启用 MCP，在项目根目录的 `.env` 中设置 `TOOL_BACKEND=mcp` 并重启后端。后端按需启动并关闭本地 MCP 子进程。切回进程内调用时设为 `TOOL_BACKEND=internal`。
+
+两个模式共用工具名称、知识来源格式和外部搜索条件。MCP 模式下，聊天入口把会话的用户归属绑定到记忆查询子进程。确认内外检索都未命中之后，工作流才请求记录缺口。MCP 服务在写入前独立复核，因此这条少见路径会再次检索。MCP 连接或返回格式异常时回退到相应的进程内调用。
+
+```powershell
+uv run --locked --offline pytest tests/test_mcp_chat.py -q
+```
+
+对照测试覆盖知识命中、公开搜索接管、双未命中记录缺口和 MCP 连接故障，并通过本机 PostgreSQL 验证两种模式向聊天注入的已确认记忆一致。
 
 第二～第五阶段的开发交接说明见 [docs/HANDOFF-PHASE2-5.md](docs/HANDOFF-PHASE2-5.md)。

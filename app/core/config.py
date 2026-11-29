@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     # 百炼向量模型复用当前供应商的兼容端点和 API Key。
     embedding_model: str = "text-embedding-v3"
     tavily_api_key: SecretStr = SecretStr("")
+    tool_backend: Literal["internal", "mcp"] = "internal"
 
     # PostgreSQL 连接串可能包含密码，只有实际连接时才解包。
     database_url: SecretStr = SecretStr("")

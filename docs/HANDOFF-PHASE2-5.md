@@ -298,7 +298,7 @@ START → intent ──┬─(问题解决)→ problem_check ─(信息不足:�
 ## 4. 第四阶段：MCP 与持续学习（步骤 24~27）
 
 - **步骤 24** ✅：用 MCP Python SDK（FastMCP）把知识检索、已确认 Memory 查询、缺口记录包装成独立 MCP Server（`mcp_server/` 目录），通过 stdio 独立运行。个人记忆归属由启动方绑定，缺口记录由程序核实内外均未命中后写入。
-- **步骤 25**：LangGraph 侧通过 `langchain-mcp-adapters` 连接 MCP Server 调用工具；内部工具与 MCP 工具并存，验证两种方式结果一致。
+- **步骤 25** ✅：LangGraph 聊天流程通过 `langchain-mcp-adapters` 连接 MCP Server。用 `TOOL_BACKEND=internal|mcp` 切换，默认进程内调用。离线对照测试验证工具消息、知识缺口写入和已确认记忆注入一致。
 - **步骤 26**：公共经验案例库：`public_cases` 表（status: pending/approved/rejected；含授权与脱敏字段）；只有**经用户确认的候选学习案例**可进入审核流（说明书约束 #9）；审核通过的案例向量化入库；检索时作为"备用思考路径"参与，模型提示词明确"不当作固定答案、不透露其他用户案例细节"。
 - **步骤 27**：知识库持续完善流程：gap 清单 → 补充资料 → 质量检查 → 入库；外部搜索来源的入库必须经人工审核标记。
 

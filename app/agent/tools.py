@@ -18,17 +18,52 @@ from datetime import datetime
 from langchain_core.messages import AnyMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.prebuilt import ToolRuntime
+from pydantic import TypeAdapter, ValidationError
 
+from app.agent import mcp_client
 from app.rag.store import (
     MIN_KNOWLEDGE_SCORE,
     KnowledgeGapStoreError,
     KnowledgeSearchError,
+    SearchHit,
     record_knowledge_gap,
     search_knowledge,
 )
 from app.rag.web_search import WebSearchUnavailable, search_web
 
 logger = logging.getLogger(__name__)
+_SEARCH_HITS = TypeAdapter(list[SearchHit])
+
+
+def _search_relevant_knowledge(topic: str) -> list[SearchHit]:
+    """使用配置的工具调用方式，保持现有的相关性与业务错误语义。"""
+    if mcp_client.mcp_enabled() and len(topic) <= 400 and "\x00" not in topic:
+        try:
+            result = mcp_client.call_tool("query_communication_knowledge", {"topic": topic})
+            hits = _SEARCH_HITS.validate_python(result.get("hits"))
+            if result.get("status") != ("hit" if hits else "miss"):
+                raise mcp_client.McpUnavailable("MCP 知识检索状态与片段不一致。")
+            return hits
+        except mcp_client.McpToolRejected as exc:
+            raise KnowledgeSearchError("MCP 知识检索暂不可用。") from exc
+        except (mcp_client.McpUnavailable, ValidationError):
+            logger.warning("MCP 知识检索连接或结果不可用，改用进程内检索。")
+    return [hit for hit in search_knowledge(topic) if hit.score >= MIN_KNOWLEDGE_SCORE]
+
+
+def _record_verified_gap(query: str) -> None:
+    """只在工作流已获得双未命中后调用，传输故障时复用原有幂等写入。"""
+    if mcp_client.mcp_enabled() and len(query) <= 400 and "\x00" not in query:
+        try:
+            result = mcp_client.call_tool("record_knowledge_gap", {"topic": query})
+            if result.get("result") not in ("recorded", "duplicate", "knowledge_hit", "web_hit"):
+                raise mcp_client.McpUnavailable("MCP 缺口记录状态无效。")
+            return
+        except mcp_client.McpToolRejected as exc:
+            raise KnowledgeGapStoreError("MCP 缺口记录暂不可用。") from exc
+        except mcp_client.McpUnavailable:
+            logger.warning("MCP 缺口记录连接或结果不可用，改用进程内写入。")
+    record_knowledge_gap(query, source="web_fallback")
 
 
 @tool(response_format="content_and_artifact")
@@ -43,7 +78,7 @@ def query_communication_knowledge(topic: str) -> tuple[str, dict[str, str]]:
 
     cleaned = topic.strip()
     try:
-        hits = [hit for hit in search_knowledge(cleaned) if hit.score >= MIN_KNOWLEDGE_SCORE]
+        hits = _search_relevant_knowledge(cleaned)
     except KnowledgeSearchError as exc:
         logger.warning("沟通知识检索失败：%s", exc)
         return "沟通知识库暂不可用。", {"status": "unavailable", "query": cleaned}
@@ -89,7 +124,7 @@ def search_web_resources(query: str, runtime: ToolRuntime) -> tuple[str, dict[st
     if not hits:
         if request[1] == "miss":
             try:
-                record_knowledge_gap(query, source="web_fallback")
+                _record_verified_gap(query)
             except KnowledgeGapStoreError as exc:
                 logger.warning("知识缺口记录失败：%s", exc)
         return "公开搜索暂无可引用的相关结果。", {"status": "miss"}

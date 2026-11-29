@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Path, Query
 from langchain_core.messages import AIMessage, HumanMessage
 from pydantic import BaseModel, Field
 
+from app.agent import mcp_client
 from app.agent.graph import get_chat_graph
 from app.agent.intent import INTENT_CHAT_ANALYSIS
 from app.agent.memory import extract_observation
@@ -96,6 +97,22 @@ def _as_text(content) -> str:
     return content if isinstance(content, str) else str(content)
 
 
+def _read_confirmed_memory(user_id: str, utterance: str) -> list[str]:
+    """按本轮会话归属选择记忆工具，连接失败时使用原有查询。"""
+    if mcp_client.mcp_enabled() and user_id.strip() and utterance.strip():
+        try:
+            payload = mcp_client.call_tool("query_confirmed_memory", {"utterance": utterance}, user_id=user_id)
+            result = payload.get("result")
+            if not isinstance(result, list) or any(not isinstance(item, str) for item in result):
+                raise mcp_client.McpUnavailable("MCP 个人记忆结果无效。")
+            return result
+        except mcp_client.McpToolRejected as exc:
+            raise MemoryStorageUnavailable from exc
+        except mcp_client.McpUnavailable:
+            logger.warning("MCP 个人记忆连接或结果不可用，改用进程内查询。")
+    return relevant_observations(user_id, utterance)
+
+
 @contextmanager
 def _translate_storage_errors():
     """把会话数据层的可预期异常转为 HTTP 响应。"""
@@ -119,7 +136,7 @@ def chat(req: ChatRequest) -> ChatResponse:
     growth_records = []
     if req.user_id is not None:
         try:
-            observations = relevant_observations(req.user_id, req.message)
+            observations = _read_confirmed_memory(req.user_id, req.message)
         except MemoryStorageUnavailable:
             logger.warning("本轮个人记忆读取失败。")
         try:
