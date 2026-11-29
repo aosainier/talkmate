@@ -51,6 +51,19 @@ class DashScopeEmbedder:
         return vectors
 
 
+@lru_cache(maxsize=256)
+def embed_query(text: str) -> list[float]:
+    """带缓存的查询向量：同一文本在缓存容量内只向量化一次。
+
+    知识检索与公共案例检索共用此入口，同一轮对同一主题不再重复调用
+    Embedding API。返回的列表为缓存共享，调用方不得原地修改。
+    """
+    vectors = get_embedder().embed_texts([text])
+    if len(vectors) != 1:
+        raise EmbeddingError("百炼返回的向量数与请求数不一致。")
+    return vectors[0]
+
+
 @lru_cache
 def get_embedder() -> DashScopeEmbedder:
     """在首次使用时创建百炼客户端，进程内复用其 HTTP 连接。"""

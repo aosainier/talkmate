@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 
 from app.core.config import get_settings
 from app.core.db import DatabaseNotConfiguredError, get_connection
-from app.rag.embedder import EMBEDDING_DIMENSIONS, EmbeddingError, get_embedder
+from app.rag.embedder import EMBEDDING_DIMENSIONS, EmbeddingError, embed_query, get_embedder
 from app.rag.store import MIN_KNOWLEDGE_SCORE, unit_vector
 
 
@@ -194,7 +194,12 @@ def search_public_cases(query: str) -> list[str]:
         ).fetchall()
     if not rows:
         return []
-    query_vector = _embed(query.strip())
+    try:
+        query_vector = unit_vector(embed_query(query.strip()))
+    except EmbeddingError as exc:
+        raise PublicCaseUnavailable("公共案例向量服务暂不可用。") from exc
+    if query_vector is None:
+        raise PublicCaseUnavailable("公共案例向量的维度或数值无效。")
     matches = []
     for summary, embedding in rows:
         vector = unit_vector(embedding)

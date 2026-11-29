@@ -18,13 +18,18 @@ from psycopg.conninfo import conninfo_to_dict
 from app.agent.graph import build_graph
 from app.agent.intent import INTENT_NORMAL, IntentResult
 from app.core import db
-from app.rag.embedder import EMBEDDING_DIMENSIONS
+from app.rag.embedder import EMBEDDING_DIMENSIONS, embed_query
 
 
 class FakeEmbedder:
     """用文本哈希生成确定性的 1024 维单位向量，全程离线。"""
 
+    def __init__(self) -> None:
+        # 性能断言用：记录实际发生向量化的文本，验证缓存与去重效果。
+        self.embedded_texts: list[str] = []
+
     def embed_texts(self, texts: list[str]) -> list[list[float]]:
+        self.embedded_texts.extend(texts)
         vectors = []
         for text in texts:
             digest = shake_256(text.encode("utf-8")).digest(EMBEDDING_DIMENSIONS)
@@ -40,10 +45,13 @@ def internal_tool_backend(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def fake_embedder(monkeypatch):
-    """替换 Embedding 工厂及每个导入它的消费模块，避免测试触发真实请求。"""
+    """替换 Embedding 工厂及每个导入它的消费模块，避免测试触发真实请求。
+
+    查询向量缓存逐测试清空，避免跨测试命中导致计数断言失真。
+    """
+    embed_query.cache_clear()
     fake = FakeEmbedder()
     monkeypatch.setattr("app.rag.embedder.get_embedder", lambda: fake)
-    monkeypatch.setattr("app.rag.store.get_embedder", lambda: fake)
     monkeypatch.setattr("app.rag.public_cases.get_embedder", lambda: fake)
     monkeypatch.setattr("app.rag.supplements.get_embedder", lambda: fake)
     monkeypatch.setattr("scripts.ingest_knowledge.get_embedder", lambda: fake)

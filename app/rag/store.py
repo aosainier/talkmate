@@ -11,7 +11,7 @@ from psycopg.types.json import Jsonb
 from app.core.config import get_settings
 from app.core.db import DatabaseNotConfiguredError, get_connection, init_db
 from app.rag.chunker import chunk_document
-from app.rag.embedder import EMBEDDING_DIMENSIONS, Embedder, EmbeddingError, get_embedder
+from app.rag.embedder import EMBEDDING_DIMENSIONS, Embedder, EmbeddingError, embed_query
 from app.rag.loader import LoadedDocument, load_directory
 
 
@@ -125,10 +125,9 @@ def search_knowledge(query: str, top_k: int = 4) -> list[SearchHit]:
         return []
 
     try:
-        vectors = get_embedder().embed_texts([query])
+        query_vector = unit_vector(embed_query(query))
     except EmbeddingError as exc:
         raise KnowledgeSearchError("无法生成查询向量。") from exc
-    query_vector = unit_vector(vectors[0]) if len(vectors) == 1 else None
     if query_vector is None:
         raise KnowledgeSearchError("查询向量的维度或数值无效。")
 

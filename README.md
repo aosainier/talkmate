@@ -284,4 +284,11 @@ Invoke-RestMethod http://127.0.0.1:18000/health
 
 本机已验证 Linux 运行依赖可解析，容器构建与启动验收待 Docker Linux 引擎可用后执行。
 
+### 性能优化（docs/PERF-BACKLOG.md）
+
+- [x] 性能1：查询向量缓存（`embed_query`，lru_cache 256 条）——知识检索与公共案例检索共用一次向量化，同一轮不再重复 embed；
+- [ ] 性能2：程序规则短路 LLM 判断链；
+- [ ] 性能3：psycopg_pool 连接池替换短连接；
+- [ ] 性能4~7：见 docs/PERF-BACKLOG.md（P1）。
+
 第二～第五阶段的开发交接说明见 [docs/HANDOFF-PHASE2-5.md](docs/HANDOFF-PHASE2-5.md)。
