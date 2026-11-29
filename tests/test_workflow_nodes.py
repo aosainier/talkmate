@@ -72,7 +72,7 @@ def test_problem_sufficient_info_answers_directly(make_graph):
         _cfg("t1"),
     )
 
-    assert result["next_action"] == "ps_generate"
+    assert result["next_action"] == "ps_generate:standard"
     assert result["messages"][-1].content == "fake-reply"
     # 生成节点使用了带 REQ-07 约束的系统提示词
     assert "不刻意夸奖" in fake.chat_inputs[-1][0].content
@@ -90,7 +90,7 @@ def test_problem_judgment_failure_degrades_to_direct_answer(make_graph):
     )
 
     # 判断失败 -> 保守降级为直接进入生成，图不崩、用户仍得到回复
-    assert result["next_action"] == "ps_generate"
+    assert result["next_action"] == "ps_generate:standard"
     assert len(fake.chat_inputs) == 1
 
 
