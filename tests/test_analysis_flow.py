@@ -125,6 +125,26 @@ def test_talkmate_session_source_is_labeled(make_graph):
     assert "来源：本次会话" in result["messages"][-1].content
 
 
+def test_fresh_thread_session_subject_corrected_to_external(make_graph):
+    """程序事实修正（步骤 23 验收发现）：会话无任何已提交回复时，
+    "本次会话"没有可分析内容，模型误判的 talkmate_session 来源被程序改为外部来源。"""
+    graph, _ = make_graph(
+        structured={
+            **_analysis_intent(),
+            **_feasible(subject="talkmate_session", sufficient=True),
+            **_analysis(subject="talkmate_session"),
+        }
+    )
+
+    result = graph.invoke(
+        {"messages": [HumanMessage(content="帮我分析这段微信聊天：我：……她：……")]},
+        _cfg("t1"),
+    )
+
+    assert result["analysis"]["subject"] == "external_chat"
+    assert "来源：外部聊天记录" in result["messages"][-1].content
+
+
 def test_insufficient_material_asks_background_once(make_graph):
     graph, fake = make_graph(
         structured={

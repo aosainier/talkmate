@@ -369,6 +369,14 @@ def chat_analysis_node(state: ChatState) -> dict:
     if feasibility.request == "scoring":
         return _run_scoring(state, feasibility)
 
+    if feasibility.subject == "talkmate_session" and not any(
+        isinstance(m, AIMessage) for m in messages
+    ):
+        # 程序事实修正（验收实测：模型偶发误判来源）：会话里没有任何已提交
+        # 助手回复时，"本次会话"没有可分析内容，材料只可能是消息中粘贴的
+        # 外部对话。来源修正由程序完成，不依赖模型自觉（约束 #6）。
+        feasibility = feasibility.model_copy(update={"subject": "external_chat"})
+
     # 追问状态有两个来源：直连图时看历史消息里的标记；
     # API 路径下分析轮不落库，由 API 层通过 analysis_prior_asked 传递。
     prior_asked = bool(state.get("analysis_prior_asked")) or has_clarification_marker(
@@ -386,6 +394,9 @@ def chat_analysis_node(state: ChatState) -> dict:
     analysis = generate_chat_analysis(
         feasibility, messages, limited=not feasibility.sufficient
     )
+    if analysis.subject != feasibility.subject:
+        # 结论的来源标签强制对齐程序判定的来源（同上，不依赖模型自觉）
+        analysis = analysis.model_copy(update={"subject": feasibility.subject})
     return {
         "messages": [AIMessage(content=format_analysis(analysis))],
         "analysis": analysis.model_dump(mode="json"),

@@ -86,9 +86,12 @@ _FEASIBILITY_PROMPT = """你是 TalkMate 的分析预处理模块。先判断用
    - 分不清评单次还是长期时，选 single。
    scoring 请求不需要判断 subject，填 talkmate_session 即可。
 否则 -> request=analysis，按以下分析规则判断。
-两种分析来源（subject 字段）：
+两种分析来源（subject 字段），优先按粘贴特征判断：
+- external_chat：消息里粘贴了第三方对话原文——出现「我：/她：」「A：/B：」式的
+  对话原文，或用户明说是微信/QQ 等聊天记录 -> subject=external_chat，
+  即使当前会话恰好有历史消息；
 - talkmate_session：用户要求分析"我们/这次/刚才的聊天"（ TalkMate 会话），材料是历史消息；
-- external_chat：用户粘贴了一段第三方对话（如微信聊天记录），材料在当前消息里。
+- 实在判断不了时：当前对话材料里没有历史往返（只有这一条消息）选 external_chat，否则选 talkmate_session。
 分析判断规则：
 1. 能明确材料里"哪一方是用户"且能看出双方关系或聊天场景 -> sufficient=true；
 2. 分不清哪一方是用户，或完全看不出聊天场景 -> sufficient=false，
