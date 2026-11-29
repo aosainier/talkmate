@@ -16,6 +16,8 @@
   角色生成失败 -> 程序兜底文案；复盘失败 -> 简版文字复盘。
 """
 
+import re
+
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
@@ -253,16 +255,30 @@ def plan_simulation(messages: list) -> SimulationPlan:
 
 # ---- 进行中：动作判断 ----
 
-# 控制短语 -> (动作, 目标模式)。性能任务 2a：界面文案引导用户使用固定控制短语
-#（「结束练习」「暂停」「怎么回」「切换教练」），程序命中即直接执行对应动作，
-# 未命中的发言一律按场景内继续处理——普通 continue 轮不再有独立的 LLM 判断调用。
+# 结束会归档练习。先排除否定和疑问，再从引述之外的文字找控制指令。
+_END_BLOCKERS = ("别", "不要", "不想", "不必", "不用", "怎么", "如何", "是否", "吗", "?", "？")
+_END_KEYWORDS = ("结束练习", "不练了", "就练到这")
+_QUOTED_TEXT = re.compile(r"""“[^“”]*”|‘[^‘’]*’|「[^「」]*」|『[^『』]*』|"[^"]*"|'[^']*'""")
+_COMMAND_EDGES = " \t\r\n　，。！？；：、…,.!?;:"
+_SHORT_END_COMMAND = re.compile(r"就到这(?:儿|里)?(?:吧|了)?")
+
+# 其余控制短语 -> (动作, 目标模式)。未命中时按角色内继续处理。
 _ACTION_KEYWORDS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
-    ("end", "", ("结束练习", "不练了", "就练到这", "就到这")),
     ("switch_mode", MODE_COACH, ("切换教练", "切到教练", "切回教练")),
     ("switch_mode", MODE_IMMERSIVE, ("切换沉浸", "切回沉浸")),
-    ("new_scenario", "", ("换个场景", "换新场景", "重新开始")),
+    ("new_scenario", "", ("换个场景", "换新场景")),
     ("coach_advice", "", ("暂停", "怎么回", "怎么回复", "给我点建议", "给我一些建议", "给我个建议")),
 )
+
+
+def _is_end_command(text: str) -> bool:
+    """只让没有否定、疑问或引述歧义的结束指令触发归档。"""
+    if any(marker in text for marker in _END_BLOCKERS):
+        return False
+    unquoted = _QUOTED_TEXT.sub(" ", text)
+    return any(keyword in unquoted for keyword in _END_KEYWORDS) or (
+        _SHORT_END_COMMAND.fullmatch(unquoted.strip(_COMMAND_EDGES)) is not None
+    )
 
 
 def judge_turn(config: dict, messages: list) -> SimulationTurn:
@@ -272,8 +288,14 @@ def judge_turn(config: dict, messages: list) -> SimulationTurn:
     "切到另一个"处理（与原模型判断规则一致）。
     """
     text = _last_user_text(messages).strip().lower()
+    if _is_end_command(text):
+        return SimulationTurn(action="end", target_mode="")
+
+    command = text.lstrip(_COMMAND_EDGES)
     for action, target, keywords in _ACTION_KEYWORDS:
-        if any(keyword in text for keyword in keywords):
+        if any(keyword in text for keyword in keywords) or (
+            action == "new_scenario" and command.startswith("重新开始")
+        ):
             mode = config.get("mode", MODE_IMMERSIVE)
             if target and target == mode:
                 target = MODE_COACH if mode == MODE_IMMERSIVE else MODE_IMMERSIVE

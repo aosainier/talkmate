@@ -31,12 +31,11 @@
 
 ### 任务 2：程序规则短路 LLM 判断链
 
-- 2a 模拟轮：`app/agent/simulation.py` 的 `_normalize_action` 别名表已存在——
-  节点先用程序关键词预判（结束练习/暂停/怎么回/切换教练/换个场景），命中直接执行对应动作，
-  只有未命中才调 `judge_turn`（`simulation.py:276-296`）。普通 continue 轮省一次结构化调用。
+- 2a 模拟轮：`app/agent/simulation.py` 的 `judge_turn` 用程序规则判定动作。结束指令排除否定、
+  疑问和引述，「就到这」一类短指令按整句匹配，「重新开始」按句首匹配。未命中时继续角色对话。
 - 2b 问题解决轮：`judge_answerability`（judgments.py）与 `plan_followup`（coaching.py，
   有 confirmed_memory 时）材料高度重叠——合并为一次结构化调用；或无记忆场景直接省略 followup 计划。
-- **验收**：普通 continue 模拟轮 LLM 调用 = 1；无记忆的问题解决轮 LLM 调用 ≤ 2（意图 + 生成）。
+- **验收**：普通 continue 轮在模拟节点只调用一次角色生成，全轮另外保留一次通用意图识别。无记忆的问题解决轮最多调用两次（意图识别和生成）。
 
 ### 任务 3：psycopg_pool 连接池替换短连接
 
@@ -107,7 +106,7 @@
 
 1. `uv run pytest` 全绿全离线，耗时 ≤ 60s（或完成测试提速项后 ≤ 20s）；
 2. 一轮普通聊天（无记忆）：串行 LLM 调用 ≤ 2、DB 连接获取 ≤ 2、零重复 embed；
-3. 一轮模拟 continue：LLM 调用 = 1；
+3. 一轮模拟 continue：模拟节点只调用一次角色生成，动作判定为零调用；
 4. 内部工具一轮知识查询只发生 1 次向量化；
 5. `_PENDING_ANALYSIS_MATERIAL` 有 TTL 与上限，外部原文依旧零落库；
 6. 每个任务一个 commit（格式：`性能N: 简述`），README 同步；

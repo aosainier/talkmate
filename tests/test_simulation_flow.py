@@ -222,6 +222,44 @@ def test_normal_continue_round_costs_one_llm_call(make_graph):
     assert len(fake.chat_inputs) == 1
 
 
+@pytest.mark.parametrize("text", [
+    "先别结束练习，我还想再试一轮",
+    "我不想结束练习",
+    "我不知道该怎么结束练习",
+    "结束练习?",
+    "结束练习？",
+    "我们要结束练习吗",
+    "她刚才说「结束练习」",
+    "我们就到这家店吃饭吧",
+    "就到这里喝杯咖啡吧",
+    "我们能重新开始吗",
+])
+def test_ambiguous_control_phrases_continue_roleplay(make_graph, text):
+    graph, fake = make_graph(
+        structured={**_simulation_intent(), **_review()},
+        replies=[AIMessage(content="角色内回复。")],
+    )
+    result = graph.invoke(
+        {
+            "messages": [
+                HumanMessage(content="嗨，你也来参加聚会呀？"),
+                AIMessage(content="对，我刚到。"),
+                HumanMessage(content="我也是。"),
+                AIMessage(content="你认识主办人吗？"),
+                HumanMessage(content=text),
+            ],
+            "active_simulation": _active(),
+        },
+        _cfg("ambiguous-control"),
+    )
+
+    assert result["next_action"] == "simulation_continue"
+    assert "simulation" not in result
+    assert result["messages"][-1].content == "角色内回复。"
+    assert fake.structured_calls == {IntentResult: 1}
+    assert len(fake.chat_inputs) == 1
+
+
 def test_coach_advice_in_coach_mode(make_graph):
     graph, _ = make_graph(
         structured={**_simulation_intent()},
@@ -281,14 +319,15 @@ def test_switch_mode_emits_event(make_graph):
     assert set(fake.structured_calls) == {IntentResult}
 
 
-def test_new_scenario_refused_while_active(make_graph):
-    graph, _ = make_graph(
+@pytest.mark.parametrize("text", ["我想换个场景练习", "我想换新场景练习", "重新开始吧", "，重新开始一个场景。"])
+def test_new_scenario_refused_while_active(make_graph, text):
+    graph, fake = make_graph(
         structured={**_simulation_intent()}
     )
 
     result = graph.invoke(
         {
-            "messages": [HumanMessage(content="我想换个场景练习")],
+            "messages": [HumanMessage(content=text)],
             "active_simulation": _active(),
         },
         _cfg("t1"),
@@ -297,6 +336,8 @@ def test_new_scenario_refused_while_active(make_graph):
     assert result["next_action"] == "simulation_restart_refused"
     assert "结束练习" in result["messages"][-1].content
     assert result["messages"][-1].content == RESTART_REFUSAL
+    assert fake.structured_calls == {IntentResult: 1}
+    assert fake.chat_inputs == []
 
 
 def test_end_generates_scenario_review(make_graph):
@@ -327,7 +368,8 @@ def test_end_generates_scenario_review(make_graph):
     assert len(event["review"]["suggestions"]) == 2
 
 
-def test_end_with_short_history_skips_review(make_graph):
+@pytest.mark.parametrize("text", ["结束练习", "不练了", "就练到这吧。", "就到这儿吧。"])
+def test_end_with_short_history_skips_review(make_graph, text):
     graph, fake = make_graph(
         structured={**_simulation_intent()}
     )
@@ -337,7 +379,7 @@ def test_end_with_short_history_skips_review(make_graph):
             "messages": [
                 HumanMessage(content="开始练习"),
                 AIMessage(content="好"),
-                HumanMessage(content="结束练习"),
+                HumanMessage(content=text),
             ],
             "active_simulation": _active(),
         },
