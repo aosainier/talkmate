@@ -129,3 +129,17 @@ def confirmed_memories(user_id: Annotated[OwnerId, Query()]) -> list[store.Memor
     """查看已确认的个人记录及修订历史。"""
     with _memory_errors():
         return store.list_confirmed_memories(user_id)
+
+
+class DeleteResponse(BaseModel):
+    """删除操作的确认回执。"""
+
+    deleted: bool
+
+
+@router.delete("/memory/{memory_id}")
+def delete_memory(memory_id: UUID, user_id: Annotated[OwnerId, Query()]) -> DeleteResponse:
+    """删除自己的一条个人记录（REQ-08 删除权），立即生效、不可恢复。"""
+    with _memory_errors():
+        store.delete_memory(user_id, memory_id)
+    return DeleteResponse(deleted=True)

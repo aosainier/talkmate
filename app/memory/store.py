@@ -159,6 +159,21 @@ def list_confirmed_memories(user_id: str) -> list[MemoryRecord]:
     return [MemoryRecord(*row) for row in rows]
 
 
+def delete_memory(user_id: str, memory_id: UUID) -> None:
+    """删除本人的指定记录（REQ-08 删除权），立即生效且不可恢复。
+
+    归属不符或记录不存在一律按未找到处理，不向其他用户泄露记录是否存在。
+    """
+    with _connection() as connection:
+        row = connection.execute(
+            "SELECT user_id FROM user_memory WHERE id = %s",
+            (memory_id,),
+        ).fetchone()
+        if row is None or row[0] != user_id:
+            raise MemoryNotFound
+        connection.execute("DELETE FROM user_memory WHERE id = %s", (memory_id,))
+
+
 def relevant_observations(user_id: str, utterance: str) -> list[str]:
     """按本次发言中再次出现的主题词，选取每个主题最新的已确认记录。"""
     with _connection() as connection:

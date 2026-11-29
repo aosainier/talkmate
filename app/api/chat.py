@@ -23,6 +23,7 @@ from app.chat.store import (
     list_scores,
     list_simulations,
     load_active_simulation,
+    load_growth_timeline,
     load_score_digest,
     read_history,
     store_analysis,
@@ -115,6 +116,7 @@ def chat(req: ChatRequest) -> ChatResponse:
         snapshot = read_history(req.thread_id, req.user_id)
     observations = []
     score_history = []
+    growth_records = []
     if req.user_id is not None:
         try:
             observations = relevant_observations(req.user_id, req.message)
@@ -125,6 +127,11 @@ def chat(req: ChatRequest) -> ChatResponse:
         except ChatStorageUnavailable:
             # 摘要读取失败只影响本轮长期评分的可用性，不影响普通聊天
             logger.warning("本轮评分历史读取失败。")
+        try:
+            growth_records = load_growth_timeline(req.user_id)
+        except ChatStorageUnavailable:
+            # 成长记录读取失败只影响轨迹展示，不影响普通聊天
+            logger.warning("本轮成长记录读取失败。")
     try:
         # 进行中的模拟练习按会话注入（调用前归属已由 read_history 校验）
         active_simulation = load_active_simulation(req.thread_id)
@@ -158,6 +165,7 @@ def chat(req: ChatRequest) -> ChatResponse:
                 "analysis_prior_asked": prior_asked,
                 "score_history": score_history,
                 "active_simulation": active_simulation,
+                "growth_records": growth_records,
             },
             config,
         )

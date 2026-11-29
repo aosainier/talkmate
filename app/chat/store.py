@@ -579,3 +579,85 @@ def list_simulations(thread_id: str, user_id: str | None) -> list[StoredSimulati
     except (DatabaseNotConfiguredError, psycopg.Error) as exc:
         raise ChatStorageUnavailable from exc
     return [StoredSimulation(*row) for row in rows]
+
+
+# 成长时间线（REQ-08）每类记录的取数上限与汇总条数上限。
+_GROWTH_PER_KIND = 30
+
+
+def load_growth_timeline(user_id: str) -> list[dict]:
+    """按用户汇总三类成长记录（已确认 Memory/评分/模拟练习），供文字时间线。
+
+    只读、跨会话、按 user_id 隔离；未确认的候选观察不出现在轨迹里。
+    返回统一形状的 dict 列表（date/kind/title/detail），最新在前。
+    """
+    try:
+        with get_connection() as connection:
+            memory_rows = connection.execute(
+                """
+                SELECT updated_at, topic, observation FROM user_memory
+                WHERE user_id = %s AND status = 'confirmed'
+                ORDER BY updated_at DESC LIMIT %s
+                """,
+                (user_id, _GROWTH_PER_KIND),
+            ).fetchall()
+            score_rows = connection.execute(
+                """
+                SELECT created_at, scope, conclusion FROM chat_scores
+                WHERE user_id = %s ORDER BY created_at DESC LIMIT %s
+                """,
+                (user_id, _GROWTH_PER_KIND),
+            ).fetchall()
+            simulation_rows = connection.execute(
+                """
+                SELECT created_at, scenario_type, mode, status, review FROM simulations
+                WHERE user_id = %s ORDER BY created_at DESC LIMIT %s
+                """,
+                (user_id, _GROWTH_PER_KIND),
+            ).fetchall()
+    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
+        raise ChatStorageUnavailable from exc
+
+    records: list[dict] = []
+    for updated_at, topic, observation in memory_rows:
+        records.append(
+            {
+                "date": updated_at.date().isoformat(),
+                "kind": "memory",
+                "title": topic,
+                "detail": observation,
+            }
+        )
+    for created_at, scope, conclusion in score_rows:
+        label = "单次评分" if scope == "single" else "长期评分"
+        overall = conclusion.get("overall")
+        items = "；".join(
+            f"{item.get('dimension')} {item.get('score')}分"
+            for item in conclusion.get("items") or []
+        )
+        overall_text = f" 综合 {overall}/5" if isinstance(overall, (int, float)) else ""
+        records.append(
+            {
+                "date": created_at.date().isoformat(),
+                "kind": "score",
+                "title": f"{label}{overall_text}",
+                "detail": items or "（无分项）",
+            }
+        )
+    for created_at, scenario_type, mode, status, review in simulation_rows:
+        mode_label = "教练模式" if mode == "coach" else "沉浸模式"
+        detail = ""
+        if review:
+            detail = str(review.get("goal_assessment") or review.get("summary") or "")
+        elif status == "active":
+            detail = "进行中"
+        records.append(
+            {
+                "date": created_at.date().isoformat(),
+                "kind": "simulation",
+                "title": f"《{scenario_type}》（{mode_label}）",
+                "detail": detail,
+            }
+        )
+    records.sort(key=lambda item: item["date"], reverse=True)
+    return records[:_GROWTH_PER_KIND]

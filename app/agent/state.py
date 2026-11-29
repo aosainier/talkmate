@@ -47,6 +47,9 @@ class ChatState(TypedDict):
     # API 层注入：本会话进行中的模拟练习配置（REQ-06，无进行中练习时为 None）。
     # 意图识别与模拟节点据此分流；节点不碰数据库。
     active_simulation: dict | None
+    # API 层注入：该用户的成长记录汇总（REQ-08，已确认 Memory/评分/模拟练习），
+    # 供成长轨迹时间线纯程序渲染；节点不碰数据库。
+    growth_records: list[dict] | None
     # 模拟节点写入的事件（started/mode_switched/finished + 配置或复盘），
     # API 层据此维护 simulations 表；每轮覆盖。
     simulation: dict | None

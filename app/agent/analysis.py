@@ -35,14 +35,15 @@ _TRANSCRIPT_LIMIT = 30
 
 
 class AnalysisFeasibility(BaseModel):
-    """第一次结构化判断：请求类型（分析/评分）+ 来源与材料是否充分。
+    """第一次结构化判断：请求类型（分析/评分/轨迹）+ 来源与材料是否充分。
 
-    REQ-05 评分复用聊天分析入口：request=scoring 时由节点转入评分模块，
-    score_mode 标记单次/长期（长期的历史数据是否足够由程序检查，模型不判断）。
+    REQ-05 评分与 REQ-08 成长轨迹复用聊天分析入口：request=scoring 由节点
+    转入评分模块（score_mode 标记单次/长期，长期的数据是否足够由程序检查）；
+    request=trajectory 由节点纯程序渲染注入的成长记录（零模型生成）。
     """
 
     subject: AnalysisSource
-    request: Literal["analysis", "scoring"] = "analysis"
+    request: Literal["analysis", "scoring", "trajectory"] = "analysis"
     score_mode: Literal["single", "long_term"] | None = None
     sufficient: bool
     missing_background: list[str] = []
@@ -71,8 +72,11 @@ class ChatAnalysis(BaseModel):
     focused_topic: str | None = None
 
 
-_FEASIBILITY_PROMPT = """你是 TalkMate 的分析预处理模块。先判断用户要的是"分析"还是"评分"，再判断材料充分性。
+_FEASIBILITY_PROMPT = """你是 TalkMate 的分析预处理模块。先判断用户要的是"分析""评分"还是"查看成长轨迹"，再判断材料充分性。
 请求类型（request 字段）：
+-1. 用户想查看自己的成长轨迹/长期记录/一段时间以来的进步或变化（跨会话的历史汇总，
+   如"看看我的成长轨迹""我有哪些记录"）-> request=trajectory
+   （数据由程序汇总，不需要判断 subject 与材料充分性，按默认值填写即可）。
 0. 用户要求评分/打分（如"打个分""评分一下""我的表现能打几分"）-> request=scoring：
    - 评"这次/刚才/我们的聊天" -> score_mode=single，材料是当前对话记录：
      双方有实质交流内容（至少一问一答、不只是寒暄）-> sufficient=true，

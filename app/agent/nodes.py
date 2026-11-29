@@ -39,6 +39,7 @@ from app.agent.analysis import (
     plan_chat_analysis,
 )
 from app.agent.coaching import plan_followup, strategy_instruction
+from app.agent.growth import format_growth_timeline
 from app.agent.judgments import judge_answerability, plan_emotional_support
 from app.agent.review import format_review, generate_chat_review
 from app.agent.scoring import (
@@ -362,6 +363,9 @@ def chat_analysis_node(state: ChatState) -> dict:
             "next_action": "chat_analysis_degraded",
         }
 
+    if feasibility.request == "trajectory":
+        return _growth_trajectory_reply(state)
+
     if feasibility.request == "scoring":
         return _run_scoring(state, feasibility)
 
@@ -386,6 +390,25 @@ def chat_analysis_node(state: ChatState) -> dict:
         "messages": [AIMessage(content=format_analysis(analysis))],
         "analysis": analysis.model_dump(mode="json"),
         "next_action": "chat_analysis",
+    }
+
+
+def _growth_trajectory_reply(state: ChatState) -> dict:
+    """成长轨迹工作流（REQ-08）：默认以文字时间线展示积累的成长记录。
+
+    纯程序渲染（growth.format_growth_timeline，零模型生成）：数据是 API 层
+    注入的 State.growth_records（已确认 Memory/评分/模拟练习三类汇总）。
+    评分不主动给出（REQ-08 评分仍需主动索要），时间线尾部只附一句引导；
+    轨迹轮走聊天分析意图、不写入会话记录。
+    """
+    records = [
+        record
+        for record in state.get("growth_records") or []
+        if isinstance(record, dict)
+    ]
+    return {
+        "messages": [AIMessage(content=format_growth_timeline(records))],
+        "next_action": "growth_trajectory",
     }
 
 
