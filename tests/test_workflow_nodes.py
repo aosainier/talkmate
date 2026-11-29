@@ -2,7 +2,9 @@
 
 验证第 5 步升级的核心逻辑：
 - 问题解决：信息不足 -> 只回澄清问题（不做生成式回答）；
-            信息足够 -> 直接回答；判断失败 -> 降级直接回答；
+            信息足够 -> 直接回答；判断缺失（兜底）-> 直接回答。
+            充分性判断随意图一次判出（性能任务 2b）：无记忆问题解决轮
+            只有 意图 + 生成 两次模型调用；
 - 情绪倾诉：强烈情绪 -> 纯共情提示词；平缓 -> 共情+轻建议；
             判断失败 -> 降级纯共情（宁可少给建议，不强行给建议）；
 - 探索引导 / 普通交流：提示词约束到位。
@@ -17,14 +19,14 @@ from app.agent.intent import (
     INTENT_PROBLEM_SOLVING,
     IntentResult,
 )
-from app.agent.judgments import EmotionalSupportPlan, ProblemAnswerability
+from app.agent.judgments import EmotionalSupportPlan
 
 # 复用 conftest 的 make_graph；指定意图走固定分支的辅助
 
 
-def _intent_of(intent: str) -> dict:
+def _intent_of(intent: str, **extra) -> dict:
     return {
-        IntentResult: IntentResult(intent=intent, confidence=0.95, reason="测试")
+        IntentResult: IntentResult(intent=intent, confidence=0.95, reason="测试", **extra)
     }
 
 
@@ -37,14 +39,11 @@ def _cfg(thread: str) -> dict:
 
 def test_problem_insufficient_info_asks_clarification_only(make_graph):
     graph, fake = make_graph(
-        structured={
-            **_intent_of(INTENT_PROBLEM_SOLVING),
-            ProblemAnswerability: ProblemAnswerability(
-                answerable=False,
-                clarification_question="能说说是什么场合、聊到什么话题时冷场的吗？",
-                reason="缺少场景信息",
-            ),
-        }
+        structured=_intent_of(
+            INTENT_PROBLEM_SOLVING,
+            answerable=False,
+            clarification_question="能说说是什么场合、聊到什么话题时冷场的吗？",
+        )
     )
 
     result = graph.invoke(
@@ -55,16 +54,13 @@ def test_problem_insufficient_info_asks_clarification_only(make_graph):
     assert result["next_action"] == "need_clarification"
     assert result["messages"][-1].content.startswith("能说说")
     assert fake.chat_inputs == []
+    # 充分性随意图一次判出（性能任务 2b）：全轮只有意图一次结构化调用
+    assert set(fake.structured_calls) == {IntentResult}
 
 
 def test_problem_sufficient_info_answers_directly(make_graph):
     graph, fake = make_graph(
-        structured={
-            **_intent_of(INTENT_PROBLEM_SOLVING),
-            ProblemAnswerability: ProblemAnswerability(
-                answerable=True, reason="信息充分"
-            ),
-        }
+        structured=_intent_of(INTENT_PROBLEM_SOLVING, answerable=True)
     )
 
     result = graph.invoke(
@@ -76,20 +72,19 @@ def test_problem_sufficient_info_answers_directly(make_graph):
     assert result["messages"][-1].content == "fake-reply"
     # 生成节点使用了带 REQ-07 约束的系统提示词
     assert "不刻意夸奖" in fake.chat_inputs[-1][0].content
+    # 无记忆的问题解决轮 = 意图 + 生成，共 2 次模型调用（性能任务 2b 验收）
+    assert set(fake.structured_calls) == {IntentResult}
+    assert len(fake.chat_inputs) == 1
 
 
-def test_problem_judgment_failure_degrades_to_direct_answer(make_graph):
-    graph, fake = make_graph(
-        structured={**_intent_of(INTENT_PROBLEM_SOLVING)},
-        # 只让"信息充分性判断"失败，意图识别正常
-        structured_error={ProblemAnswerability: RuntimeError("判断服务不可用")},
-    )
+def test_missing_answerability_degrades_to_direct_answer(make_graph):
+    graph, fake = make_graph(structured=_intent_of(INTENT_PROBLEM_SOLVING))
 
     result = graph.invoke(
         {"messages": [HumanMessage(content="冷场了怎么办")]}, _cfg("t1")
     )
 
-    # 判断失败 -> 保守降级为直接进入生成，图不崩、用户仍得到回复
+    # 充分性判断缺失（模型没填/兜底路径）-> 保守降级为直接进入生成，图不崩
     assert result["next_action"] == "ps_generate:standard"
     assert len(fake.chat_inputs) == 1
 

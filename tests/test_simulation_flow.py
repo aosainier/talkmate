@@ -6,7 +6,9 @@
 - 沉浸模式角色内继续、教练模式暂停建议；沉浸模式求建议被程序引导切换；
 - 模式切换事件、进行中换场景被程序拒绝；
 - 结束练习 -> 场景化复盘（建议由程序截断、材料过少不复盘）；
-- 动作判断故障 -> 降级为角色内生成；
+- 进行中动作判定是程序关键词规则（性能任务 2a）：控制短语直接执行，
+  普通 continue 轮不再有结构化判断调用（节点内 LLM 调用 = 1）；
+- 生成故障 -> 程序兜底文案；
 - 意图识别感知进行中的模拟（场景内发言不误判）；
 - API 层：进行中配置注入、事件持久化、复盘读回；
 - 存档层：每会话单活跃约束、结束/切换/归属校验。
@@ -24,7 +26,6 @@ from app.agent.simulation import (
     TOO_SHORT_END,
     SimulationPlan,
     SimulationReview,
-    SimulationTurn,
 )
 from app.chat import store as chat_store
 from app.chat.store import StoredSimulation
@@ -57,12 +58,6 @@ def _plan(**overrides) -> dict:
     )
     base.update(overrides)
     return {SimulationPlan: SimulationPlan(**base)}
-
-
-def _turn(action="continue", target_mode="coach", **overrides) -> dict:
-    base = dict(action=action, target_mode=target_mode)
-    base.update(overrides)
-    return {SimulationTurn: SimulationTurn(**base)}
 
 
 def _review(**overrides) -> dict:
@@ -187,7 +182,7 @@ def test_custom_scenario_start(make_graph):
 
 def test_continue_immersive_generates_in_character(make_graph):
     graph, fake = make_graph(
-        structured={**_simulation_intent(), **_turn("continue")},
+        structured={**_simulation_intent()},
         replies=[AIMessage(content="嗨，你也来参加聚会呀？")],
     )
 
@@ -206,9 +201,30 @@ def test_continue_immersive_generates_in_character(make_graph):
     assert "小雅" in fake.chat_inputs[-1][0].content
 
 
+def test_normal_continue_round_costs_one_llm_call(make_graph):
+    """普通 continue 模拟轮零结构化判断：全轮只有意图 + 角色生成（性能任务 2a）。"""
+    graph, fake = make_graph(
+        structured={**_simulation_intent()},
+        replies=[AIMessage(content="嗨，你也来参加聚会呀？")],
+    )
+
+    result = graph.invoke(
+        {
+            "messages": [HumanMessage(content="嗨，今天人真多")],
+            "active_simulation": _active(),
+        },
+        _cfg("t1"),
+    )
+
+    assert result["next_action"] == "simulation_continue"
+    # 动作判定走程序关键词（未命中 -> continue），不再有结构化调用
+    assert set(fake.structured_calls) == {IntentResult}
+    assert len(fake.chat_inputs) == 1
+
+
 def test_coach_advice_in_coach_mode(make_graph):
     graph, _ = make_graph(
-        structured={**_simulation_intent(), **_turn("coach_advice")},
+        structured={**_simulation_intent()},
         replies=[AIMessage(content="可以把问题抛回给她，比如问她怎么认识主办人的。")],
     )
 
@@ -226,7 +242,7 @@ def test_coach_advice_in_coach_mode(make_graph):
 
 def test_coach_advice_in_immersive_prompts_switch(make_graph):
     graph, fake = make_graph(
-        structured={**_simulation_intent(), **_turn("coach_advice")}
+        structured={**_simulation_intent()}
     )
 
     result = graph.invoke(
@@ -241,11 +257,12 @@ def test_coach_advice_in_immersive_prompts_switch(make_graph):
     assert result["next_action"] == "simulation_switch_hint"
     assert result["messages"][-1].content == IMMERSIVE_COACH_HINT
     assert fake.chat_inputs == []
+    assert set(fake.structured_calls) == {IntentResult}
 
 
 def test_switch_mode_emits_event(make_graph):
     graph, fake = make_graph(
-        structured={**_simulation_intent(), **_turn("switch_mode", target_mode="教练")}
+        structured={**_simulation_intent()}
     )
 
     result = graph.invoke(
@@ -257,15 +274,16 @@ def test_switch_mode_emits_event(make_graph):
     )
 
     assert result["next_action"] == "simulation_mode_switched"
-    # 中文目标模式被程序归一
+    # 控制短语由程序关键词判定，无结构化调用、无生成调用
     assert result["simulation"] == {"event": "mode_switched", "mode": "coach"}
     assert "教练模式" in result["messages"][-1].content
     assert fake.chat_inputs == []
+    assert set(fake.structured_calls) == {IntentResult}
 
 
 def test_new_scenario_refused_while_active(make_graph):
     graph, _ = make_graph(
-        structured={**_simulation_intent(), **_turn("new_scenario")}
+        structured={**_simulation_intent()}
     )
 
     result = graph.invoke(
@@ -283,7 +301,7 @@ def test_new_scenario_refused_while_active(make_graph):
 
 def test_end_generates_scenario_review(make_graph):
     graph, fake = make_graph(
-        structured={**_simulation_intent(), **_turn("end"), **_review()}
+        structured={**_simulation_intent(), **_review()}
     )
 
     result = graph.invoke(
@@ -311,28 +329,32 @@ def test_end_generates_scenario_review(make_graph):
 
 def test_end_with_short_history_skips_review(make_graph):
     graph, fake = make_graph(
-        structured={**_simulation_intent(), **_turn("end")}
+        structured={**_simulation_intent()}
     )
 
     result = graph.invoke(
         {
-            "messages": [HumanMessage(content="开始练习"), AIMessage(content="好")],
+            "messages": [
+                HumanMessage(content="开始练习"),
+                AIMessage(content="好"),
+                HumanMessage(content="结束练习"),
+            ],
             "active_simulation": _active(),
         },
         _cfg("t1"),
     )
 
+    # 关键词命中结束动作，但实际对话过短 -> 只结束不复盘
     assert result["next_action"] == "simulation_finished"
     assert result["messages"][-1].content == TOO_SHORT_END
     assert result["simulation"] == {"event": "finished", "review": None}
     assert fake.structured_calls.get(SimulationReview, 0) == 0
 
 
-def test_turn_judgment_failure_degrades_to_roleplay(make_graph):
+def test_continue_generation_failure_degrades_to_program_copy(make_graph):
     graph, fake = make_graph(
         structured={**_simulation_intent()},
-        structured_error={SimulationTurn: RuntimeError("结构化不可用")},
-        replies=[AIMessage(content="（角色继续）嗯嗯我也觉得")],
+        chat_error=RuntimeError("生成服务不可用"),
     )
 
     result = graph.invoke(
@@ -343,8 +365,9 @@ def test_turn_judgment_failure_degrades_to_roleplay(make_graph):
         _cfg("t1"),
     )
 
-    assert result["next_action"] == "simulation_continue_degraded"
-    assert result["messages"][-1].content == "（角色继续）嗯嗯我也觉得"
+    # 角色生成不可用 -> 程序兜底文案，用户仍得到回复，图不崩
+    assert result["next_action"] == "simulation_continue"
+    assert result["messages"][-1].content == "（刚才信号断了一下，把刚才那句再说一次试试？）"
     assert len(fake.chat_inputs) == 1
 
 
@@ -352,7 +375,6 @@ def test_intent_prompt_aware_of_active_simulation(make_graph):
     graph, fake = make_graph(
         structured={
             IntentResult: IntentResult(intent=INTENT_SIMULATION, confidence=0.9, reason="场景内发言"),
-            **_turn("continue"),
         },
         replies=[AIMessage(content="嗯嗯")],
     )
@@ -435,7 +457,6 @@ def test_start_persists_and_next_turn_injects_config(make_fake_llm, monkeypatch)
                 IntentResult(intent=INTENT_SIMULATION, confidence=0.95, reason="继续"),
             ],
             **_plan(),
-            **_turn("continue"),
         },
         replies=[AIMessage(content="嗨，我也刚到，你呢？")],
     )
@@ -480,8 +501,9 @@ def test_start_persists_and_next_turn_injects_config(make_fake_llm, monkeypatch)
     )
     assert r2.status_code == 200
     assert r2.json()["simulation"] is None
-    turn_input = fake.structured_inputs[SimulationTurn][-1][-1].content
-    assert "小雅" in turn_input
+    # 进行中 continue 轮只有意图 + 角色生成：动作判定是程序关键词，零结构化调用
+    assert set(fake.structured_calls) == {IntentResult, SimulationPlan}
+    assert len(fake.structured_inputs[IntentResult]) == 2
     assert "小雅" in fake.chat_inputs[-1][0].content
 
 
@@ -491,7 +513,6 @@ def test_finish_persists_review_and_reads_back(make_fake_llm, monkeypatch):
             IntentResult: IntentResult(
                 intent=INTENT_SIMULATION, confidence=0.95, reason="结束"
             ),
-            **_turn("end"),
             **_review(),
         }
     )
@@ -554,7 +575,6 @@ def test_mode_switch_updates_active_config(make_fake_llm, monkeypatch):
             IntentResult: IntentResult(
                 intent=INTENT_SIMULATION, confidence=0.95, reason="切换"
             ),
-            **_turn("switch_mode", target_mode="coach"),
         }
     )
     client, _ = _api_client(monkeypatch)

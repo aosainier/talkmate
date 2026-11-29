@@ -7,6 +7,9 @@
 - 跟进判断故障降级为普通建议路径，图不崩；
 - 不归咎基调始终在提示词中；
 - API 层把主题相关观察注入跟进判断的输入。
+
+信息充分性判断已并入意图调用（性能任务 2b），预设里用
+IntentResult.answerable 表达"信息充分"。
 """
 
 from langchain_core.messages import AIMessage, HumanMessage
@@ -14,7 +17,6 @@ from fastapi.testclient import TestClient
 
 from app.agent.coaching import FollowupPlan
 from app.agent.intent import INTENT_PROBLEM_SOLVING, IntentResult
-from app.agent.judgments import ProblemAnswerability
 from app.chat.store import SessionHistory
 
 
@@ -25,15 +27,8 @@ def _cfg(thread: str) -> dict:
 def _problem_intent() -> dict:
     return {
         IntentResult: IntentResult(
-            intent=INTENT_PROBLEM_SOLVING, confidence=0.95, reason="具体沟通问题"
-        )
-    }
-
-
-def _answerable() -> dict:
-    return {
-        ProblemAnswerability: ProblemAnswerability(
-            answerable=True, reason="信息充分"
+            intent=INTENT_PROBLEM_SOLVING, confidence=0.95, reason="具体沟通问题",
+            answerable=True,
         )
     }
 
@@ -53,7 +48,7 @@ def _invoke(graph, message: str, *, observations=None):
 
 def test_no_memory_skips_followup_judgment(make_graph):
     graph, fake = make_graph(
-        structured={**_problem_intent(), **_answerable()},
+        structured={**_problem_intent()},
         replies=[AIMessage(content="先聊聊具体场合")],
     )
 
@@ -70,7 +65,6 @@ def test_adjust_strategy_prompted_when_problem_recurs(make_graph):
     graph, fake = make_graph(
         structured={
             **_problem_intent(),
-            **_answerable(),
             FollowupPlan: FollowupPlan(
                 recurring=True, strategy="adjust", related_history="不敢先开口"
             ),
@@ -92,7 +86,6 @@ def test_explore_strategy_asks_for_cause_gently(make_graph):
     graph, fake = make_graph(
         structured={
             **_problem_intent(),
-            **_answerable(),
             FollowupPlan: FollowupPlan(recurring=True, strategy="explore"),
         },
         replies=[AIMessage(content="哪一步最难？")],
@@ -110,7 +103,6 @@ def test_break_down_strategy_splits_goal(make_graph):
     graph, fake = make_graph(
         structured={
             **_problem_intent(),
-            **_answerable(),
             FollowupPlan: FollowupPlan(recurring=True, strategy="break_down"),
         },
         replies=[AIMessage(content="先从一句话开始")],
@@ -126,7 +118,6 @@ def test_chinese_strategy_alias_is_normalized(make_graph):
     graph, _ = make_graph(
         structured={
             **_problem_intent(),
-            **_answerable(),
             FollowupPlan: FollowupPlan(recurring=True, strategy="换一种方式"),
         },
         replies=[AIMessage(content="换个思路试试")],
@@ -141,7 +132,6 @@ def test_unknown_strategy_falls_back_to_standard(make_graph):
     graph, fake = make_graph(
         structured={
             **_problem_intent(),
-            **_answerable(),
             FollowupPlan: FollowupPlan(recurring=True, strategy="随便说说"),
         },
         replies=[AIMessage(content="先给你一个通用建议")],
@@ -155,7 +145,7 @@ def test_unknown_strategy_falls_back_to_standard(make_graph):
 
 def test_followup_failure_degrades_to_standard(make_graph):
     graph, fake = make_graph(
-        structured={**_problem_intent(), **_answerable()},
+        structured={**_problem_intent()},
         structured_error={FollowupPlan: RuntimeError("判断服务不可用")},
         replies=[AIMessage(content="先聊聊具体场合")],
     )
@@ -175,9 +165,9 @@ def test_api_injects_observations_into_followup(make_fake_llm, monkeypatch):
     fake = make_fake_llm(
         structured={
             IntentResult: IntentResult(
-                intent=INTENT_PROBLEM_SOLVING, confidence=0.95, reason="具体问题"
+                intent=INTENT_PROBLEM_SOLVING, confidence=0.95, reason="具体问题",
+                answerable=True,
             ),
-            ProblemAnswerability: ProblemAnswerability(answerable=True, reason="充分"),
             FollowupPlan: FollowupPlan(
                 recurring=True, strategy="adjust", related_history="不敢先开口"
             ),

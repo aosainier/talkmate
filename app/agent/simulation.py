@@ -9,10 +9,11 @@
   沉浸模式中求建议由程序引导切换教练模式（回复「切换教练」），模式可随时切换；
 - 进行中要求换新场景由程序拒绝（先说「结束练习」），不自动覆盖旧练习；
 - 结束练习时生成场景化复盘（对照练习目标、引用具体对话），存 simulations.review；
-- 遵循步骤 19 确立的"schema 从宽 + 程序收紧"：场景类型/模式/动作均为自由文本，
-  程序白名单归一（未知动作回落 continue，未知场景回落预设关键字匹配或自定义）；
+- 遵循步骤 19 确立的"schema 从宽 + 程序收紧"：场景类型/模式均为自由文本，
+  程序按白名单归一（未知场景回落预设关键字匹配或自定义）；
 - 结构化判断失败一律降级：开始失败 -> 预设关键字兜底配置或场景菜单；
-  进行中失败 -> 角色内普通生成（用户仍得到对话）；复盘失败 -> 简版文字复盘。
+  进行中动作判定是程序关键词规则（性能任务 2a，零模型调用），
+  角色生成失败 -> 程序兜底文案；复盘失败 -> 简版文字复盘。
 """
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
@@ -151,14 +152,6 @@ _PLAN_PROMPT = """你是 TalkMate 沟通教练的模拟练习配置模块。用�
 4. opening_line：以角色身份说的第一句话，自然、符合人设，不要出戏解释；
 5. persona 要具体（称呼、性格、对用户的态度），让扮演有抓手。"""
 
-_TURN_PROMPT = """你是模拟练习的调度模块。判断用户这一轮想做什么，action 只能是：
-- continue：在场景内继续与角色对话（大多数情况，不确定时选这个）；
-- coach_advice：暂停想要表达建议（如"暂停""这句话怎么回""给我点建议"）；
-- switch_mode：明确要求切换模式（沉浸 <-> 教练），target_mode 填目标模式；
-- end：明确要求结束练习进入复盘（如"结束练习""不练了""就练到这"）；
-- new_scenario：想换一个新场景或重新开始（如"换个场景""我想练别的"）。
-只依据用户消息本身判断，不臆测。"""
-
 _ROLEPLAY_PROMPT = """你正在与用户进行模拟聊天练习。完全代入下面的角色，像真实的聊天对象一样自然回应：
 {role_card}
 硬性规则：
@@ -260,40 +253,32 @@ def plan_simulation(messages: list) -> SimulationPlan:
 
 # ---- 进行中：动作判断 ----
 
-def _normalize_action(raw: str) -> str:
-    text = (raw or "").strip().lower()
-    for action, aliases in (
-        ("end", ("end", "finish", "stop", "结束", "复盘")),
-        ("switch_mode", ("switch", "切换", "换模式")),
-        ("new_scenario", ("new", "restart", "新场景", "换场景", "换个场景", "重新")),
-        ("coach_advice", ("coach", "advice", "suggest", "建议", "暂停", "怎么回", "提示")),
-    ):
-        if any(alias in text for alias in aliases):
-            return action
-    return "continue"
+# 控制短语 -> (动作, 目标模式)。性能任务 2a：界面文案引导用户使用固定控制短语
+#（「结束练习」「暂停」「怎么回」「切换教练」），程序命中即直接执行对应动作，
+# 未命中的发言一律按场景内继续处理——普通 continue 轮不再有独立的 LLM 判断调用。
+_ACTION_KEYWORDS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("end", "", ("结束练习", "不练了", "就练到这", "就到这")),
+    ("switch_mode", MODE_COACH, ("切换教练", "切到教练", "切回教练")),
+    ("switch_mode", MODE_IMMERSIVE, ("切换沉浸", "切回沉浸")),
+    ("new_scenario", "", ("换个场景", "换新场景", "重新开始")),
+    ("coach_advice", "", ("暂停", "怎么回", "怎么回复", "给我点建议", "给我一些建议", "给我个建议")),
+)
 
 
 def judge_turn(config: dict, messages: list) -> SimulationTurn:
-    """判断进行中这一轮的动作；调用失败/返回空时抛出异常，由节点降级。"""
-    result = get_llm().with_structured_output(SimulationTurn).invoke(
-        [
-            SystemMessage(content=_TURN_PROMPT),
-            HumanMessage(
-                content=f"{_role_card(config)}\n\n最近对话：\n{_transcript(messages)}"
-            ),
-        ]
-    )
-    if result is None:
-        raise ValueError("模拟动作判断返回为空")
-    mode = config.get("mode", MODE_IMMERSIVE)
-    target = _normalize_mode(result.target_mode)
-    return SimulationTurn(
-        action=_normalize_action(result.action),
-        # 用户要求切换时若目标与当前相同，按"切到另一个"处理
-        target_mode=(MODE_COACH if mode == MODE_IMMERSIVE else MODE_IMMERSIVE)
-        if target == mode
-        else target,
-    )
+    """进行中动作判定：纯程序关键词规则，零模型调用。
+
+    未命中控制短语的发言按 continue 处理；目标模式与当前相同时按
+    "切到另一个"处理（与原模型判断规则一致）。
+    """
+    text = _last_user_text(messages).strip().lower()
+    for action, target, keywords in _ACTION_KEYWORDS:
+        if any(keyword in text for keyword in keywords):
+            mode = config.get("mode", MODE_IMMERSIVE)
+            if target and target == mode:
+                target = MODE_COACH if mode == MODE_IMMERSIVE else MODE_IMMERSIVE
+            return SimulationTurn(action=action, target_mode=target)
+    return SimulationTurn(action="continue")
 
 
 # ---- 生成：角色对话 / 教练建议 / 复盘 ----

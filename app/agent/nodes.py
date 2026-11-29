@@ -27,7 +27,7 @@ from app.agent.intent import (
     INTENT_NORMAL,
     INTENT_PROBLEM_SOLVING,
     INTENT_TO_NODE,
-    classify_intent,
+    classify_intent_result,
 )
 from app.agent.analysis import (
     AnalysisFeasibility,
@@ -40,7 +40,7 @@ from app.agent.analysis import (
 )
 from app.agent.coaching import plan_followup, strategy_instruction
 from app.agent.growth import format_growth_timeline
-from app.agent.judgments import judge_answerability, plan_emotional_support
+from app.agent.judgments import plan_emotional_support
 from app.agent.review import format_review, generate_chat_review
 from app.agent.scoring import (
     MIN_LONG_TERM_SCORES,
@@ -146,25 +146,33 @@ def _public_case_instruction(messages: list[AnyMessage]) -> str:
 
 
 def intent_node(state: ChatState) -> dict:
-    """意图识别节点：调用 classify_intent（含兜底），结果写入 State。
+    """意图识别节点：调用 classify_intent_result（含兜底），结果写入 State。
 
     有进行中的模拟练习时把配置传给分类器，场景内的发言仍归模拟练习。
+    问题解决轮的"信息是否充分"随意图在同一次结构化调用中一并判出
+    （性能任务 2b），problem_check 不再为它单独调用模型。
     """
+    result = classify_intent_result(state["messages"], state.get("active_simulation"))
     return {
-        "intent": classify_intent(state["messages"], state.get("active_simulation"))
+        "intent": result.intent,
+        # 仅问题解决意图携带充分性判断；其他意图显式清空，避免残留影响下一轮
+        "answerability": (
+            result.model_dump() if result.intent == INTENT_PROBLEM_SOLVING else None
+        ),
     }
 
 
 def problem_check_node(state: ChatState) -> dict:
-    """问题解决第一段：判断信息充分性。
+    """问题解决第一段：按意图阶段判出的信息充分性分流。
 
     信息不足 -> 本轮只回一个澄清问题，直接结束（路由函数据此分流），
-    "先要背景再回答"由程序控制，而不是指望模型自己克制（约束 #6）。
-    信息足够 -> 只更新 next_action，不产出消息，交给 problem_solving 生成。
+    "先要背景再回答"由程序控制（约束 #6）；判断已并入意图调用
+    （性能任务 2b），本节点零模型调用。判断缺失（兜底路径）或信息充分
+    -> 只更新 next_action，交给 problem_solving 生成。
     """
-    judgment = judge_answerability(state["messages"])
-    if judgment is not None and not judgment.answerable:
-        question = judgment.clarification_question.strip() or _FALLBACK_CLARIFY
+    answerability = state.get("answerability") or {}
+    if answerability.get("answerable") is False:
+        question = (answerability.get("clarification_question") or "").strip() or _FALLBACK_CLARIFY
         return {
             "messages": [AIMessage(content=question)],
             "next_action": "need_clarification",
@@ -240,9 +248,9 @@ def simulation_node(state: ChatState) -> dict:
 
     开始（无进行中练习）：模型提配置提案 -> 程序归一（build_config）；
     提案失败或信息不足 -> 预设关键字兜底配置或程序场景菜单（零模型文案）。
-    进行中（API 层注入 active_simulation）：程序调度判断动作——
+    进行中（API 层注入 active_simulation）：程序关键词判定动作——
     继续对话（角色内生成）/ 暂停拿建议（教练模式）/ 切换模式 / 换场景拒绝 /
-    结束练习 -> 场景化复盘。动作判断失败降级为角色内普通生成。
+    结束练习 -> 场景化复盘；未命中关键词的发言按场景内继续处理（性能任务 2a）。
     事件（started/mode_switched/finished）写入 State.simulation，
     由 API 层维护 simulations 表；节点不碰数据库。
     """
@@ -282,18 +290,15 @@ def _simulation_start(state: ChatState) -> dict:
 
 
 def _simulation_turn(state: ChatState, active: dict) -> dict:
-    """进行中的一轮：调度判断 -> 继续/教练/切换/换场景/结束。"""
+    """进行中的一轮：程序动作判定 -> 继续/教练/切换/换场景/结束。
+
+    动作判定是纯程序关键词规则（judge_turn，性能任务 2a），不存在可失败的
+    LLM 判断步骤；角色生成失败时 generate_continue 返回程序兜底文案，
+    用户仍得到对话。
+    """
     messages = state["messages"]
     mode = active.get("mode") or MODE_IMMERSIVE
-    try:
-        turn = judge_turn(active, messages)
-    except Exception:
-        # 调度判断不可用 -> 降级为角色内普通生成，用户仍得到对话
-        text = generate_continue(active, messages)
-        return {
-            "messages": [AIMessage(content=text)],
-            "next_action": "simulation_continue_degraded",
-        }
+    turn = judge_turn(active, messages)
 
     action = turn.action
     if action == "end":

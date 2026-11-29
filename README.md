@@ -287,7 +287,7 @@ Invoke-RestMethod http://127.0.0.1:18000/health
 ### 性能优化（docs/PERF-BACKLOG.md）
 
 - [x] 性能1：查询向量缓存（`embed_query`，lru_cache 256 条）——知识检索与公共案例检索共用一次向量化，同一轮不再重复 embed；
-- [ ] 性能2：程序规则短路 LLM 判断链；
+- [x] 性能2：程序规则短路 LLM 判断链——模拟进行中动作判定改为程序关键词规则（普通 continue 轮节点内 LLM 调用 = 1）；问题解决的信息充分性判断并入意图识别同一次调用（无记忆问题解决轮 = 意图 + 生成 ≤ 2）；
 - [ ] 性能3：psycopg_pool 连接池替换短连接；
 - [ ] 性能4~7：见 docs/PERF-BACKLOG.md（P1）。
 

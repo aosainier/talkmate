@@ -30,6 +30,9 @@ class ChatState(TypedDict):
 
     messages: Annotated[list[AnyMessage], add_messages]
     intent: str | None
+    # 意图节点写入：问题解决轮的信息充分性判断（性能任务 2b，随意图一次判出，
+    # 含 answerable/clarification_question）；其他意图为 None。每轮覆盖。
+    answerability: dict | None
     # 工作流节点的内部决策结果（如 "direct_answer" / "need_clarification" /
     # "emotion:pure_empathy"），用于调试追踪和后续节点参考；每轮覆盖。
     next_action: str | None
