@@ -44,6 +44,12 @@ class ChatState(TypedDict):
     # API 层注入：该用户跨会话的已存档单次评分摘要（最近优先），
     # 供长期评分使用（REQ-05"足够、可比较的历史数据"）；节点不碰数据库。
     score_history: list[dict] | None
+    # API 层注入：本会话进行中的模拟练习配置（REQ-06，无进行中练习时为 None）。
+    # 意图识别与模拟节点据此分流；节点不碰数据库。
+    active_simulation: dict | None
+    # 模拟节点写入的事件（started/mode_switched/finished + 配置或复盘），
+    # API 层据此维护 simulations 表；每轮覆盖。
+    simulation: dict | None
     # API 层设置：上一轮分析已追问过背景而本轮仍未补充时为 True，
     # 节点据此走"有限分析"分支（分析轮不落库，追问状态只能由 API 传递）。
     analysis_prior_asked: bool | None

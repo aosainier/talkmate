@@ -30,21 +30,25 @@ talkMate/
 ├── app/
 │   ├── main.py              # FastAPI 入口：/health + CORS + 挂载聊天/Memory 路由
 │   ├── api/
-│   │   ├── chat.py          # POST /api/chat、GET /api/chat/{thread_id}/history（DB 事实源）
+│   │   ├── chat.py          # POST /api/chat + history/reviews/analyses/scores/simulations 读取端
 │   │   └── memory.py        # Memory 候选提取、确认/拒绝/修改、已确认列表
 │   ├── core/
 │   │   ├── config.py        # Settings（.env 读取，SecretStr；database_url/tavily_api_key）
 │   │   ├── db.py            # PostgreSQL 连接 + init_db 建表（advisory lock，幂等）
 │   │   └── llm.py           # get_llm()：全项目唯一 LLM 客户端工厂（lru_cache 单例）
 │   ├── agent/
-│   │   ├── state.py         # ChatState：messages/intent/next_action + confirmed_memory
-│   │   ├── intent.py        # 7 类意图、IntentResult、classify_intent（含兜底）
+│   │   ├── state.py         # ChatState：messages/intent/next_action + 各功能负载字段
+│   │   ├── intent.py        # 7 类意图、IntentResult、classify_intent（含兜底、感知进行中模拟）
 │   │   ├── judgments.py     # 节点内小判断：信息充分性 / 情绪支持策略（含兜底）
 │   │   ├── memory.py        # Memory 候选提取（证据须引用用户原话）+ interrupt 审核图
-│   │   ├── nodes.py         # 意图节点、4 个工作流节点、兜底节点、路由函数
+│   │   ├── review.py        # 聊天复盘（REQ-03）：标准/深度/仅内容/降级
+│   │   ├── analysis.py      # 沟通表现分析（REQ-04）：双来源 + 可行性分流（含评分入口）
+│   │   ├── scoring.py       # 沟通评分（REQ-05）：单次/长期、程序闸门、schema 从宽
+│   │   ├── simulation.py    # 模拟练习（REQ-06）：预设/自定义场景、双模式、场景化复盘
+│   │   ├── nodes.py         # 意图节点、各工作流节点、路由函数
 │   │   ├── tools.py         # RAG 知识查询 + Tavily 同主题兜底 + 缺口记录 + 时间
 │   │   └── graph.py         # build_graph() + get_chat_graph()（进程级单例）
-│   ├── chat/store.py        # 会话持久化（归属校验、revision 并发控制）
+│   ├── chat/store.py        # 会话持久化（归属校验、revision 并发控制）+ 复盘/分析/评分/模拟练习存档
 │   ├── memory/store.py      # 用户 Memory 存取（按 user_id 隔离、修订历史）
 │   └── rag/
 │       ├── loader.py / chunker.py        # 文档读取与切分
@@ -52,7 +56,7 @@ talkMate/
 │       ├── store.py                      # 入库（幂等）+ 向量检索 + 知识缺口
 │       └── web_search.py                 # Tavily REST 直连（未命中兜底）
 ├── data/knowledge/          # 种子知识文档（3 篇 5 条，已入库）
-├── tests/                   # 82 个离线测试
+├── tests/                   # 141 个离线测试 + 本机 PG 集成测试
 ├── conftest.py              # FakeLLM/FakeEmbedder + 全部 patch 覆盖
 ├── scripts/                 # ingest_knowledge / search_knowledge / list_gaps / try_llm
 └── .env.example             # 配置模板
@@ -67,7 +71,10 @@ START → intent ──┬─(问题解决)→ problem_check ─(信息不足:�
                  ├─(探索引导)→ explore_guide → END
                  ├─(情绪倾诉)→ emotional_sharing → END   （内部先判断纯共情/共情+轻建议）
                  ├─(普通交流)→ normal_chat → END
-                 └─(分析/复盘/模拟)→ not_available → END  （固定文案，未开发）
+                 ├─(聊天分析)→ chat_analysis ─(request=analysis)→ 六维度分析（REQ-04）
+                 │             └(request=scoring)→ 单次/长期评分（REQ-05，步骤19）
+                 ├─(聊天复盘)→ chat_review → END
+                 └─(模拟练习)→ simulation → END（REQ-06：开始/继续/教练/切换/结束+场景化复盘）
 ```
 
 - **会话事实源（重要，受控设计偏离）**：PostgreSQL 是唯一事实源。每轮请求流程：
@@ -111,6 +118,16 @@ START → intent ──┬─(问题解决)→ problem_check ─(信息不足:�
   4. 长期评分数据源 = 该用户跨会话的已存档单次评分（scope=single），至少 3 次才可评，
      不足时程序直接拒绝并说明（不调模型编分数）；摘要由 API 层注入，节点不碰库；
   5. 分数制 = 1~5 整数；综合分为维度均分，由程序计算。
+- **步骤 20 设计决策（实现时按既有模式拍板，验收时可调整）**：
+  6. 模拟练习按会话作用域：每个会话同一时间最多一个进行中的练习
+     （simulations 表 partial unique index 兜底）；匿名会话可用
+     （user_id 可空，与 chat_sessions 同构）；进行中配置由 API 层按会话注入；
+  7. 进行中要求换场景由程序拒绝（先「结束练习」再开始新的），不自动覆盖旧练习；
+     沉浸模式中求建议不跳出角色，由程序引导回复「切换教练」，两种模式随时互切；
+  8. 结束练习的场景化复盘存 simulations.review（不改 chat_reviews 的 mode CHECK）；
+     模拟轮发言正常落库（append_turn），复盘材料即会话历史；
+  9. 配置/动作/模式沿用步骤 19 的"schema 从宽 + 程序收紧"：自由文本 + 白名单归一
+     （未知动作回落"继续对话"，未知场景回落预设关键字或自定义，未知模式回落沉浸）。
 
 - **D1 pgvector 安装方案**：本机是 Windows 原生 PG19（无 Docker）。三选一：
   - (a) 找 pgvector 的 Windows 预编译包装进现有 PG19（有版本匹配风险）；
@@ -217,7 +234,18 @@ START → intent ──┬─(问题解决)→ problem_check ─(信息不足:�
   评分轮不写会话消息（与分析同源），结论只存档（含分项证据），纯评分会话由存档层补建骨架。
   步骤 19 本地验证：真实模型 + 本机库端到端——单次评分返回分项证据与程序综合分；只有 1 次单次评分时
   长期请求被程序拒绝；在三个会话积累 3 次单次评分后，长期评分成功且引用历史记录；GET scores 读回一致。
-- **步骤 20 模拟聊天练习**：REQ-06：预设场景 6 个 + 自定义场景（背景/角色/目标 → 生成模拟配置存 `simulations` 表）；沉浸模式（AI 扮演不打断）与教练模式（可暂停问建议）；结束触发场景化复盘。
+- **步骤 20 模拟聊天练习** ✅ 已完成（app/agent/simulation.py + simulation 节点替换 not_available 兜底 + simulations 表 + GET /chat/{id}/simulations）。
+  实现要点：意图=模拟练习进入真实实现节点；开始时模型提配置提案（预设 6 场景/自定义背景角色目标），
+  程序归一（build_config：场景类型白名单、模式归一、字段逐级兜底）；信息不足回程序场景菜单（零模型调用），
+  提案故障按预设关键字兜底。进行中的配置由 API 层按会话注入（load_active_simulation），意图提示词附加判据
+  使场景内发言仍归模拟练习；进行中每轮先做动作调度判断（continue/coach_advice/switch_mode/end/new_scenario，
+  自由文本 + 程序归一，判断失败降级为角色内生成）；沉浸模式不跳出角色，求建议由程序引导「切换教练」；
+  换新场景程序拒绝（先结束旧练习）；结束练习生成场景化复盘（对照目标、引用原话，建议程序截断 ≤2 条，
+  材料过少只结束不复盘），存 simulations.review；每会话单活跃约束由 partial unique index 兜底；
+  模拟轮发言正常落库，复盘材料即会话历史。设计决策见第 1 节第 6~9 条。
+  步骤 20 本地验证：真实模型 + 本机库端到端——开始（生成具体人设与开场白）→ 两轮角色内对话 →
+  切换教练 → 暂停拿建议（引用原话 + 替代示例句）→ 继续对话仍在角色内 → 结束练习生成针对性复盘 →
+  GET simulations 读回（coach/finished/review 一致）。全程 7 轮意图均正确归入模拟练习，无误判。
 - **步骤 21 改善建议与跟进**：REQ-07：基于历史 Memory 调整建议；同一问题反复出现时换方式、了解原因、拆小目标；不归咎不努力。
 - **步骤 22 成长轨迹**：REQ-08：文字时间线（默认），查看/修改/删除自己的记录；评分仍需主动索要。
 - **步骤 23 第三阶段整体验收**：跑通"注册→聊天→复盘→生成候选 Memory→确认→二次聊天体现记忆→分析外部聊天→评分→模拟练习→成长轨迹"全链路脚本或文档化操作记录。

@@ -5,7 +5,7 @@
     START -> intent --(条件边: 意图路由)--> explore_guide    -> END
                                      |-> emotional_sharing -> END
                                      |-> normal_chat       -> END
-                                     |-> not_available     -> END
+                                     |-> simulation        -> END（REQ-06 模拟练习）
                                      `-> problem_check --(信息不足: 直接回澄清问题)--> END
                                                         `--(信息足够)--> problem_solving
                                                                             ^    |
@@ -38,12 +38,12 @@ from app.agent.nodes import (
     explore_guide_node,
     intent_node,
     normal_chat_node,
-    not_available_node,
     problem_check_node,
     problem_solving_node,
     route_after_problem_check,
     route_after_problem_solving,
     route_by_intent,
+    simulation_node,
 )
 from app.agent.state import ChatState
 from app.agent.tools import PS_TOOLS
@@ -55,7 +55,7 @@ _TERMINAL_NODES = (
     "explore_guide",
     "emotional_sharing",
     "normal_chat",
-    "not_available",
+    "simulation",
 )
 
 
@@ -71,7 +71,7 @@ def build_graph():
     builder.add_node("explore_guide", explore_guide_node)
     builder.add_node("emotional_sharing", emotional_sharing_node)
     builder.add_node("normal_chat", normal_chat_node)
-    builder.add_node("not_available", not_available_node)
+    builder.add_node("simulation", simulation_node)
     # ToolNode：LangGraph 预置节点，执行上一条消息里的全部 tool_calls，
     # 并把结果包装成 ToolMessage 回填 State（工具抛异常也会转为错误消息，不炸图）
     builder.add_node("ps_tools", ToolNode(PS_TOOLS))

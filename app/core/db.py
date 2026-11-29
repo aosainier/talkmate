@@ -1,4 +1,4 @@
-"""管理 PostgreSQL 连接，初始化知识库、会话、复盘、沟通分析、沟通评分和个人 Memory 表。"""
+"""管理 PostgreSQL 连接，初始化知识库、会话、复盘、沟通分析、沟通评分、模拟练习和个人 Memory 表。"""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -216,6 +216,47 @@ def init_db() -> None:
             """
             CREATE INDEX IF NOT EXISTS chat_scores_user_scope_id
             ON chat_scores (user_id, scope, id)
+            """
+        )
+        # 模拟练习（REQ-06）：配置 + 进行状态 + 结束后的场景化复盘。
+        # user_id 可空与 chat_sessions 一致（匿名会话按 thread_id 归属）；
+        # 每个会话同一时间只允许一个进行中的练习（partial unique index 兜底）。
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS simulations (
+                id BIGSERIAL PRIMARY KEY,
+                thread_id TEXT NOT NULL REFERENCES chat_sessions(thread_id) ON DELETE CASCADE,
+                user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+                source_revision BIGINT NOT NULL,
+                scenario_type TEXT NOT NULL,
+                scenario TEXT NOT NULL,
+                persona TEXT NOT NULL,
+                user_role TEXT NOT NULL DEFAULT '',
+                goal TEXT NOT NULL DEFAULT '',
+                mode TEXT NOT NULL CHECK (mode IN ('immersive', 'coach')),
+                status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'finished')),
+                review JSONB,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                finished_at TIMESTAMPTZ
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS simulations_one_active_per_thread
+            ON simulations (thread_id) WHERE status = 'active'
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS simulations_thread_id_id
+            ON simulations (thread_id, id)
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS simulations_user_id_id
+            ON simulations (user_id, id)
             """
         )
 

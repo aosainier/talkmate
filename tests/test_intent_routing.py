@@ -4,7 +4,7 @@
 1. 不同意图路由到不同节点（以情绪倾诉为例）；
 2. 低置信度 -> 探索引导（REQ-01 模糊表达规则）；
 3. 结构化输出异常 -> 兜底到普通交流（图不崩）；
-4. 未开发功能 -> not_available 兜底节点，且不调 LLM 生成回复；
+4. 模拟练习意图路由到 simulation 节点（REQ-06，开始流程由 simulation 模块负责）；
 5. 路由函数本身的防御性（缺失/未知意图 -> 普通交流）。
 """
 
@@ -76,7 +76,7 @@ def test_intent_error_falls_back_to_normal(make_graph):
     assert result["messages"][-1].content == "fake-reply"
 
 
-def test_future_feature_routes_to_not_available_without_llm_reply(make_graph):
+def test_simulation_intent_routes_to_simulation_node(make_graph):
     graph, fake = make_graph(
         structured={
             IntentResult: IntentResult(
@@ -89,8 +89,9 @@ def test_future_feature_routes_to_not_available_without_llm_reply(make_graph):
         {"messages": [HumanMessage(content="我们来模拟练习吧")]}, _cfg("t1")
     )
 
-    # 兜底节点返回固定文案；只有意图识别调用过模型，回复零模型调用
-    assert "还在开发中" in result["messages"][-1].content
+    # 配置提案不可用（未预设）且无预设关键字命中 -> 程序场景菜单，回复零聊天调用
+    assert result["next_action"] == "simulation_menu"
+    assert "初次认识女生" in result["messages"][-1].content
     assert fake.structured_calls.get(IntentResult, 0) == 1
     assert fake.chat_inputs == []
 

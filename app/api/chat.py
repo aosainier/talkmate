@@ -17,14 +17,19 @@ from app.chat.store import (
     SessionChanged,
     SessionNotFound,
     append_turn,
+    finish_simulation,
     list_analyses,
     list_reviews,
     list_scores,
+    list_simulations,
+    load_active_simulation,
     load_score_digest,
     read_history,
     store_analysis,
     store_review,
     store_score,
+    store_simulation,
+    update_simulation_mode,
 )
 from app.memory.store import (
     MemoryConflict,
@@ -72,6 +77,7 @@ class ChatResponse(BaseModel):
     memory_candidate: dict | None = None  # 复盘后自动提取的待确认观察（REQ-08）
     analysis: dict | None = None  # 沟通表现分析（REQ-04），已存档时附带 id 与 created_at
     score: dict | None = None  # 沟通评分（REQ-05），已存档时附带 id 与 created_at
+    simulation: dict | None = None  # 模拟练习事件（REQ-06：started/mode_switched/finished）
 
 
 class HistoryMessage(BaseModel):
@@ -119,6 +125,12 @@ def chat(req: ChatRequest) -> ChatResponse:
         except ChatStorageUnavailable:
             # 摘要读取失败只影响本轮长期评分的可用性，不影响普通聊天
             logger.warning("本轮评分历史读取失败。")
+    try:
+        # 进行中的模拟练习按会话注入（调用前归属已由 read_history 校验）
+        active_simulation = load_active_simulation(req.thread_id)
+    except ChatStorageUnavailable:
+        logger.warning("本轮模拟练习状态读取失败。")
+        active_simulation = None
     messages = [
         HumanMessage(content=message.content) if message.role == "user" else AIMessage(content=message.content)
         for message in snapshot.messages
@@ -145,6 +157,7 @@ def chat(req: ChatRequest) -> ChatResponse:
                 "confirmed_memory": observations,
                 "analysis_prior_asked": prior_asked,
                 "score_history": score_history,
+                "active_simulation": active_simulation,
             },
             config,
         )
@@ -194,6 +207,10 @@ def chat(req: ChatRequest) -> ChatResponse:
     if score_payload is not None:
         score_payload = _archive_score(req, new_revision, score_payload)
 
+    simulation_payload = result.get("simulation")
+    if simulation_payload is not None:
+        simulation_payload = _persist_simulation_event(req, new_revision, simulation_payload)
+
     return ChatResponse(
         reply=reply,
         thread_id=req.thread_id,
@@ -203,7 +220,35 @@ def chat(req: ChatRequest) -> ChatResponse:
         memory_candidate=memory_candidate,
         analysis=analysis_payload,
         score=score_payload,
+        simulation=simulation_payload,
     )
+
+
+def _persist_simulation_event(req: ChatRequest, revision: int, event: dict) -> dict:
+    """按事件类型维护 simulations 表；失败只记日志，不影响本轮回复。
+
+    started -> 建立进行中的练习并附带 id；mode_switched -> 更新模式；
+    finished -> 结束并写入场景化复盘（review 可为 None）。
+    """
+    try:
+        kind = event.get("event")
+        if kind == "started":
+            stored = store_simulation(req.thread_id, req.user_id, revision, event)
+            return {**event, "id": stored.id}
+        if kind == "mode_switched":
+            update_simulation_mode(req.thread_id, event["mode"])
+            return event
+        if kind == "finished":
+            finish_simulation(req.thread_id, req.user_id, event.get("review"))
+            return event
+    except Exception as exc:
+        logger.warning(
+            "模拟练习状态更新失败（thread_id=%s, event=%s, error=%s）。",
+            req.thread_id,
+            event.get("event"),
+            type(exc).__name__,
+        )
+    return event
 
 
 def _archive_analysis(req: ChatRequest, revision: int, analysis: dict) -> dict:
@@ -413,4 +458,48 @@ def scores(
             created_at=score.created_at.isoformat(),
         )
         for score in stored
+    ]
+
+
+class SimulationResponse(BaseModel):
+    id: int
+    thread_id: str
+    scenario_type: str
+    scenario: str
+    persona: str
+    user_role: str
+    goal: str
+    mode: str
+    status: str
+    review: dict | None
+    created_at: str
+    finished_at: str | None
+
+
+@router.get("/chat/{thread_id}/simulations", response_model=list[SimulationResponse])
+def simulations(
+    thread_id: Annotated[str, Path(min_length=1, max_length=128, pattern=_POSTGRES_TEXT)],
+    user_id: Annotated[str | None, Query(min_length=1, max_length=128, pattern=_POSTGRES_TEXT)] = None,
+) -> list[SimulationResponse]:
+    """按会话与归属列出全部模拟练习及复盘，最新在前（REQ-06 的读取端）。"""
+    with _translate_storage_errors():
+        stored = list_simulations(thread_id, user_id)
+    return [
+        SimulationResponse(
+            id=simulation.id,
+            thread_id=simulation.thread_id,
+            scenario_type=simulation.scenario_type,
+            scenario=simulation.scenario,
+            persona=simulation.persona,
+            user_role=simulation.user_role,
+            goal=simulation.goal,
+            mode=simulation.mode,
+            status=simulation.status,
+            review=simulation.review,
+            created_at=simulation.created_at.isoformat(),
+            finished_at=(
+                simulation.finished_at.isoformat() if simulation.finished_at else None
+            ),
+        )
+        for simulation in stored
     ]

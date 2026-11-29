@@ -18,6 +18,7 @@ from typing import Literal
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
+from app.agent.simulation import MODE_COACH
 from app.core.llm import get_llm
 
 # ---- 七种意图（REQ-02）。用中文值：与需求文档一致，模型输出更稳定 ----
@@ -48,11 +49,19 @@ INTENT_SYSTEM_PROMPT = """你是 TalkMate 的意图识别模块。判断用户�
 - 普通交流：日常闲聊
 - 聊天分析：要求分析聊天记录或自己的沟通表现，或要求对自己的沟通表现评分/打分
 - 聊天复盘：要求总结、复盘一次聊天，或明确表示结束本次聊天（如"就聊到这吧"）
-- 模拟练习：要求开始模拟对话练习
+- 模拟练习：要求开始模拟对话练习（预设场景或自定义背景/角色/目标）
 只依据用户消息本身判断，不要臆测用户没说出的需求。"""
 
-# 意图 -> 图节点名的映射（模拟练习在后续阶段尚未实现，进兜底节点；
-# 问题解决先进 problem_check 判断节点，聊天复盘/聊天分析进入真实实现节点）
+# 模拟练习进行中的附加判据：场景内的发言属于模拟练习，避免被误判为普通交流
+_SIMULATION_ACTIVE_SUFFIX = """当前有一个进行中的模拟练习（场景：{scenario}；你扮演：{persona}；模式：{mode_label}）。
+此时：
+- 用户在场景内继续发言、与角色互动 => 模拟练习；
+- 用户要求换新场景/重新开始 => 模拟练习（由后续节点处理）；
+- 用户明确要求结束练习、暂停拿建议、切换模式 => 模拟练习；
+- 用户明确要做别的事（提问沟通问题、总结整个会话、闲聊别的）=> 对应类别。"""
+
+# 意图 -> 图节点名的映射（问题解决先进 problem_check 判断节点；
+# 聊天复盘/聊天分析/模拟练习进入真实实现节点）
 INTENT_TO_NODE = {
     INTENT_PROBLEM_SOLVING: "problem_check",
     INTENT_EXPLORE_GUIDE: "explore_guide",
@@ -60,15 +69,19 @@ INTENT_TO_NODE = {
     INTENT_NORMAL: "normal_chat",
     INTENT_CHAT_ANALYSIS: "chat_analysis",
     INTENT_CHAT_REVIEW: "chat_review",
-    INTENT_SIMULATION: "not_available",
+    INTENT_SIMULATION: "simulation",
 }
 
 # 置信度低于该值时视为"用户表达模糊"，改走引导流程
 _CONFIDENCE_THRESHOLD = 0.5
 
 
-def classify_intent(messages: list) -> str:
-    """对最后一条人类消息做意图分类，返回意图字符串（已含兜底逻辑）。"""
+def classify_intent(messages: list, active_simulation: dict | None = None) -> str:
+    """对最后一条人类消息做意图分类，返回意图字符串（已含兜底逻辑）。
+
+    有进行中的模拟练习时附加判据：场景内发言仍归模拟练习，
+    避免被误判为普通交流而打断扮演。
+    """
     last_human = next(
         (m for m in reversed(messages) if isinstance(m, HumanMessage)), None
     )
@@ -77,11 +90,20 @@ def classify_intent(messages: list) -> str:
     if not isinstance(content, str) or not content.strip():
         return INTENT_NORMAL
 
+    system_prompt = INTENT_SYSTEM_PROMPT
+    if active_simulation:
+        mode = active_simulation.get("mode")
+        system_prompt += "\n" + _SIMULATION_ACTIVE_SUFFIX.format(
+            scenario=active_simulation.get("scenario", ""),
+            persona=active_simulation.get("persona", ""),
+            mode_label="教练模式" if mode == MODE_COACH else "沉浸模式",
+        )
+
     try:
         llm = get_llm().with_structured_output(IntentResult)
         result = llm.invoke(
             [
-                SystemMessage(content=INTENT_SYSTEM_PROMPT),
+                SystemMessage(content=system_prompt),
                 HumanMessage(content=content),
             ]
         )

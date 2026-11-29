@@ -8,6 +8,8 @@
 - emotional_sharing_node 先判断支持策略     -> 纯共情 / 共情+轻建议
 - explore_guide_node     提问策略提示词（一次一问、围绕场景）
 - normal_chat_node       朋友式闲聊提示词（明确求助才给建议）
+后续步骤新增：chat_analysis_node（REQ-04/05）、chat_review_node（REQ-03）、
+simulation_node（REQ-06，开始/进行中两段式 + 场景化复盘）。
 
 route_by_intent 是条件边的路由函数：读 State.intent -> 返回意图值，
 "意图 -> 节点"的映射由 graph.py 的 path_map 承担。
@@ -16,7 +18,7 @@ route_by_intent 是条件边的路由函数：读 State.intent -> 返回意图�
 import json
 from uuid import uuid4
 
-from langchain_core.messages import AIMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.graph import END as END_REF  # 路由函数返回值用的结束标记
 
 from app.agent.intent import (
@@ -44,6 +46,25 @@ from app.agent.scoring import (
     format_score,
     generate_chat_score,
     long_term_refusal,
+)
+from app.agent.simulation import (
+    IMMERSIVE_COACH_HINT,
+    MODE_COACH,
+    MODE_IMMERSIVE,
+    RESTART_REFUSAL,
+    SCENARIO_MENU,
+    TOO_SHORT_END,
+    build_config,
+    degraded_review,
+    fallback_config,
+    format_review_reply,
+    format_start,
+    generate_coach_advice,
+    generate_continue,
+    generate_simulation_review,
+    judge_turn,
+    mode_switch_reply,
+    plan_simulation,
 )
 from app.agent.state import ChatState
 from app.agent.tools import PS_TOOLS, web_fallback_request
@@ -102,8 +123,13 @@ def _reply_prompt(prompt: str, state: ChatState) -> SystemMessage:
 
 
 def intent_node(state: ChatState) -> dict:
-    """意图识别节点：调用 classify_intent（含兜底），结果写入 State。"""
-    return {"intent": classify_intent(state["messages"])}
+    """意图识别节点：调用 classify_intent（含兜底），结果写入 State。
+
+    有进行中的模拟练习时把配置传给分类器，场景内的发言仍归模拟练习。
+    """
+    return {
+        "intent": classify_intent(state["messages"], state.get("active_simulation"))
+    }
 
 
 def problem_check_node(state: ChatState) -> dict:
@@ -171,17 +197,126 @@ def normal_chat_node(state: ChatState) -> dict:
     return {"messages": [response], "next_action": "casual_chat"}
 
 
-def not_available_node(state: ChatState) -> dict:
-    """未开发功能兜底节点：返回程序固定文案。
+def simulation_node(state: ChatState) -> dict:
+    """模拟聊天练习工作流（REQ-06）：开始 / 进行中两段式分流。
 
-    有意不调 LLM：功能未开放是确定事实，固定文案 100% 可预期、零成本，
-    也是"确定性内容由程序控制"这一约束的直接体现。
+    开始（无进行中练习）：模型提配置提案 -> 程序归一（build_config）；
+    提案失败或信息不足 -> 预设关键字兜底配置或程序场景菜单（零模型文案）。
+    进行中（API 层注入 active_simulation）：程序调度判断动作——
+    继续对话（角色内生成）/ 暂停拿建议（教练模式）/ 切换模式 / 换场景拒绝 /
+    结束练习 -> 场景化复盘。动作判断失败降级为角色内普通生成。
+    事件（started/mode_switched/finished）写入 State.simulation，
+    由 API 层维护 simulations 表；节点不碰数据库。
     """
-    text = (
-        "这个功能（模拟练习）还在开发中，暂时用不了～\n"
-        "我们可以先继续正常聊天，或者直接告诉我你想解决的沟通问题。"
-    )
-    return {"messages": [AIMessage(content=text)], "next_action": "not_available"}
+    active = state.get("active_simulation")
+    if active:
+        return _simulation_turn(state, active)
+    return _simulation_start(state)
+
+
+def _simulation_start(state: ChatState) -> dict:
+    """开始一段练习：配置提案 -> 程序归一；不足或失败则走程序菜单/兜底。"""
+    messages = state["messages"]
+    try:
+        plan = plan_simulation(messages)
+    except Exception:
+        plan = None
+
+    user_text = _last_human_text(messages)
+    config = None
+    if plan is not None and plan.ready:
+        config = build_config(plan, user_text)
+    if config is None:
+        # 模型判断信息不足，或提案失败且关键字未命中 -> 程序菜单（零模型调用）
+        fallback = fallback_config(user_text) if plan is None else None
+        if fallback is not None:
+            config = fallback
+        else:
+            return {
+                "messages": [AIMessage(content=SCENARIO_MENU)],
+                "next_action": "simulation_menu",
+            }
+    return {
+        "messages": [AIMessage(content=format_start(config))],
+        "simulation": {"event": "started", **config},
+        "next_action": "simulation_started",
+    }
+
+
+def _simulation_turn(state: ChatState, active: dict) -> dict:
+    """进行中的一轮：调度判断 -> 继续/教练/切换/换场景/结束。"""
+    messages = state["messages"]
+    mode = active.get("mode") or MODE_IMMERSIVE
+    try:
+        turn = judge_turn(active, messages)
+    except Exception:
+        # 调度判断不可用 -> 降级为角色内普通生成，用户仍得到对话
+        text = generate_continue(active, messages)
+        return {
+            "messages": [AIMessage(content=text)],
+            "next_action": "simulation_continue_degraded",
+        }
+
+    action = turn.action
+    if action == "end":
+        return _simulation_end(active, messages)
+    if action == "coach_advice":
+        if mode == MODE_COACH:
+            return {
+                "messages": [AIMessage(content=generate_coach_advice(active, messages))],
+                "next_action": "simulation_coach",
+            }
+        # 沉浸模式不跳出角色：程序引导切换教练模式
+        return {
+            "messages": [AIMessage(content=IMMERSIVE_COACH_HINT)],
+            "next_action": "simulation_switch_hint",
+        }
+    if action == "switch_mode":
+        return {
+            "messages": [AIMessage(content=mode_switch_reply(turn.target_mode))],
+            "simulation": {"event": "mode_switched", "mode": turn.target_mode},
+            "next_action": "simulation_mode_switched",
+        }
+    if action == "new_scenario":
+        # 程序拒绝：先结束当前练习，避免旧练习被静默丢弃
+        return {
+            "messages": [AIMessage(content=RESTART_REFUSAL)],
+            "next_action": "simulation_restart_refused",
+        }
+    return {
+        "messages": [AIMessage(content=generate_continue(active, messages))],
+        "next_action": "simulation_continue",
+    }
+
+
+def _simulation_end(active: dict, messages: list) -> dict:
+    """结束练习：生成场景化复盘；材料过少只结束不复盘。"""
+    usable = [m for m in messages if isinstance(m, (HumanMessage, AIMessage))]
+    if len(usable) < 4:  # 开始头部的一问一答之外没有实际练习
+        return {
+            "messages": [AIMessage(content=TOO_SHORT_END)],
+            "simulation": {"event": "finished", "review": None},
+            "next_action": "simulation_finished",
+        }
+    try:
+        review = generate_simulation_review(active, messages)
+        text = format_review_reply(review)
+    except Exception:
+        text = degraded_review(active, messages)
+        review = {"mode": "degraded", "summary": text}
+    return {
+        "messages": [AIMessage(content=text)],
+        "simulation": {"event": "finished", "review": review},
+        "next_action": "simulation_finished",
+    }
+
+
+def _last_human_text(messages: list) -> str:
+    for message in reversed(messages):
+        if isinstance(message, HumanMessage):
+            content = message.content
+            return content if isinstance(content, str) else str(content)
+    return ""
 
 
 def chat_analysis_node(state: ChatState) -> dict:

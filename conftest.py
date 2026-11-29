@@ -201,6 +201,7 @@ def make_fake_llm(monkeypatch):
         monkeypatch.setattr("app.agent.review.get_llm", lambda: fake)
         monkeypatch.setattr("app.agent.analysis.get_llm", lambda: fake)
         monkeypatch.setattr("app.agent.scoring.get_llm", lambda: fake)
+        monkeypatch.setattr("app.agent.simulation.get_llm", lambda: fake)
         return fake
 
     return _make

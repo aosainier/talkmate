@@ -1,4 +1,4 @@
-"""在 PostgreSQL 中读取会话快照，按归属和版本提交一轮聊天，并管理复盘、分析与评分存档。"""
+"""在 PostgreSQL 中读取会话快照，按归属和版本提交一轮聊天，并管理复盘、分析、评分与模拟练习存档。"""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -425,3 +425,157 @@ def load_score_digest(user_id: str) -> list[dict]:
             }
         )
     return digest
+
+
+class SimulationExists(RuntimeError):
+    """该会话已有一个进行中的模拟练习。"""
+
+
+@dataclass(frozen=True)
+class StoredSimulation:
+    """一次模拟练习的配置与状态（REQ-06；review 仅结束时存在）。"""
+
+    id: int
+    thread_id: str
+    scenario_type: str
+    scenario: str
+    persona: str
+    user_role: str
+    goal: str
+    mode: str
+    status: str
+    review: dict | None
+    created_at: datetime
+    finished_at: datetime | None
+
+
+def store_simulation(
+    thread_id: str,
+    user_id: str | None,
+    source_revision: int,
+    event: dict,
+) -> StoredSimulation:
+    """把开始事件中的模拟配置存档为进行中的练习（每个会话仅一个）。
+
+    前置检查 + 库层 partial unique index 双保险（并发时后者兜底）。
+    """
+    mode = event.get("mode")
+    if mode not in ("immersive", "coach"):
+        raise ValueError(f"未知的模拟模式：{mode}")
+    try:
+        with get_connection() as connection:
+            active = connection.execute(
+                """
+                SELECT id FROM simulations
+                WHERE thread_id = %s AND status = 'active'
+                """,
+                (thread_id,),
+            ).fetchone()
+            if active is not None:
+                raise SimulationExists
+            row = connection.execute(
+                """
+                INSERT INTO simulations
+                    (thread_id, user_id, source_revision, scenario_type,
+                     scenario, persona, user_role, goal, mode, status)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'active')
+                RETURNING id, thread_id, scenario_type, scenario, persona,
+                          user_role, goal, mode, status, review, created_at, finished_at
+                """,
+                (
+                    thread_id,
+                    user_id,
+                    source_revision,
+                    event["scenario_type"],
+                    event["scenario"],
+                    event["persona"],
+                    event.get("user_role", ""),
+                    event.get("goal", ""),
+                    mode,
+                ),
+            ).fetchone()
+    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
+        raise ChatStorageUnavailable from exc
+    return StoredSimulation(*row)
+
+
+def load_active_simulation(thread_id: str) -> dict | None:
+    """读取会话进行中的模拟配置；调用方（API 层）已先校验会话归属。"""
+    try:
+        with get_connection() as connection:
+            row = connection.execute(
+                """
+                SELECT id, scenario_type, scenario, persona, user_role, goal, mode
+                FROM simulations
+                WHERE thread_id = %s AND status = 'active'
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                (thread_id,),
+            ).fetchone()
+    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
+        raise ChatStorageUnavailable from exc
+    if row is None:
+        return None
+    keys = ("id", "scenario_type", "scenario", "persona", "user_role", "goal", "mode")
+    return dict(zip(keys, row))
+
+
+def update_simulation_mode(thread_id: str, mode: str) -> None:
+    """切换进行中练习的模式（immersive <-> coach）。"""
+    if mode not in ("immersive", "coach"):
+        raise ValueError(f"未知的模拟模式：{mode}")
+    try:
+        with get_connection() as connection:
+            connection.execute(
+                """
+                UPDATE simulations SET mode = %s
+                WHERE thread_id = %s AND status = 'active'
+                """,
+                (mode, thread_id),
+            )
+    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
+        raise ChatStorageUnavailable from exc
+
+
+def finish_simulation(thread_id: str, user_id: str | None, review: dict | None) -> None:
+    """结束进行中的练习并写入场景化复盘；没有进行中练习时静默返回。"""
+    try:
+        with get_connection() as connection:
+            connection.execute(
+                """
+                UPDATE simulations
+                SET status = 'finished', review = %s, finished_at = now()
+                WHERE thread_id = %s AND status = 'active'
+                    AND (CAST(%s AS TEXT) IS NULL
+                         OR user_id IS NOT DISTINCT FROM CAST(%s AS TEXT))
+                """,
+                (Jsonb(review) if review is not None else None, thread_id, user_id, user_id),
+            )
+    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
+        raise ChatStorageUnavailable from exc
+
+
+def list_simulations(thread_id: str, user_id: str | None) -> list[StoredSimulation]:
+    """按归属列出会话的全部模拟练习，最新在前。归属不符时拒绝访问。"""
+    try:
+        with get_connection() as connection:
+            owner = connection.execute(
+                "SELECT user_id FROM chat_sessions WHERE thread_id = %s",
+                (thread_id,),
+            ).fetchone()
+            if owner is None:
+                return []
+            if owner[0] != user_id:
+                raise SessionNotFound
+            rows = connection.execute(
+                """
+                SELECT id, thread_id, scenario_type, scenario, persona,
+                       user_role, goal, mode, status, review, created_at, finished_at
+                FROM simulations WHERE thread_id = %s ORDER BY id DESC
+                """,
+                (thread_id,),
+            ).fetchall()
+    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
+        raise ChatStorageUnavailable from exc
+    return [StoredSimulation(*row) for row in rows]
