@@ -47,6 +47,7 @@ def fake_web_search(monkeypatch):
     """工作流测试替换 Tavily 的消费入口，适配器本身单独用模拟 HTTP 测试。"""
     search = Mock(return_value=[])
     monkeypatch.setattr("app.agent.tools.search_web", search)
+    monkeypatch.setattr("mcp_server.server.search_web", search)
     return search
 
 
@@ -55,6 +56,7 @@ def fake_gap_recorder(monkeypatch):
     """工作流测试默认隔离缺口写入，数据库用例会显式使用测试表。"""
     record = Mock(return_value=True)
     monkeypatch.setattr("app.agent.tools.record_knowledge_gap", record)
+    monkeypatch.setattr("mcp_server.server.save_knowledge_gap", record)
     return record
 
 

@@ -162,4 +162,25 @@ PostgreSQL 保存完整的用户提问与助手回复。LangGraph 检查点用�
 
 用同一个 `thread_id` 和 `user_id` 完成一次聊天，再发「帮我复盘这次聊天」。`POST /api/chat` 返回结构化的 `review`，写入成功时包含 `id` 和 `created_at`。调用 `GET /api/chat/{thread_id}/reviews?user_id=demo-user`，应读回同一个 `id`。数据库里 `chat_reviews.source_revision` 对应复盘轮提交后的会话版本。符合条件时，响应也会带出待确认的 `memory_candidate`。
 
+### 第四阶段：MCP 与持续学习
+
+- [x] 步骤 24：独立 MCP 工具服务
+- [ ] 步骤 25：LangGraph 接入 MCP 工具
+- [ ] 步骤 26：公共经验案例库与审核
+- [ ] 步骤 27：知识库持续完善流程
+
+#### 步骤 24 本地验证
+
+在项目根目录配置 MCP 客户端，以 `uv` 为启动命令，参数为 `run --locked python -m mcp_server`。客户端会通过标准输入输出连接独立进程。该进程直接使用已有的 PostgreSQL 和 `.env` 配置。
+
+- `query_communication_knowledge` 输入 `topic`，返回命中状态、知识片段及来源。
+- `query_confirmed_memory` 输入 `utterance`，只返回与本次发言相关的已确认观察。查询个人记忆时，由受信任的启动方在命令末尾加 `--user-id <归属标识>`。同一进程只服务此用户，未绑定用户时拒绝记忆查询。
+- `record_knowledge_gap` 输入适合公开搜索的 `topic`。仅在内部知识和外部搜索均未命中时写入。相同主题的待处理缺口会去重。
+
+```powershell
+uv run --locked --offline pytest tests/test_mcp_server.py -q
+```
+
+测试通过独立子进程验证 MCP 握手和工具发现。工具调用测试使用模拟外部服务和本机隔离数据库。
+
 第二～第五阶段的开发交接说明见 [docs/HANDOFF-PHASE2-5.md](docs/HANDOFF-PHASE2-5.md)。

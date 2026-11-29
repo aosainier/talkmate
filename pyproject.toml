@@ -10,6 +10,7 @@ dependencies = [
     "langchain-openai>=1.7.4",
     "langgraph>=1.2.24",
     "psycopg[binary]>=3.2,<4",
+    "mcp>=1.12,<2",
 ]
 
 [dependency-groups]
