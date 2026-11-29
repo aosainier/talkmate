@@ -21,6 +21,7 @@ from langgraph.prebuilt import ToolRuntime
 from pydantic import TypeAdapter, ValidationError
 
 from app.agent import mcp_client
+from app.rag.public_cases import PublicCaseUnavailable, search_public_cases
 from app.rag.store import (
     MIN_KNOWLEDGE_SCORE,
     KnowledgeGapStoreError,
@@ -67,7 +68,7 @@ def _record_verified_gap(query: str) -> None:
 
 
 @tool(response_format="content_and_artifact")
-def query_communication_knowledge(topic: str) -> tuple[str, dict[str, str]]:
+def query_communication_knowledge(topic: str) -> tuple[str, dict[str, str | list[str]]]:
     """查询内置沟通知识库，返回与主题相关的沟通知识条目。
 
     topic 传简短中文关键词，例如：冷场、开场、接话、表达好感、情绪回应。
@@ -83,10 +84,18 @@ def query_communication_knowledge(topic: str) -> tuple[str, dict[str, str]]:
         logger.warning("沟通知识检索失败：%s", exc)
         return "沟通知识库暂不可用。", {"status": "unavailable", "query": cleaned}
 
+    artifact: dict[str, str | list[str]] = {"status": "hit"} if hits else {"status": "miss", "query": cleaned}
+    try:
+        case_hints = search_public_cases(cleaned)
+    except PublicCaseUnavailable:
+        logger.warning("公共案例检索暂不可用，继续使用本轮知识检索结果。")
+    else:
+        if case_hints:
+            artifact["public_case_hints"] = case_hints
     if not hits:
-        return f"知识库中暂无『{cleaned}』相关条目。", {"status": "miss", "query": cleaned}
+        return f"知识库中暂无『{cleaned}』相关条目。", artifact
     content = "\n\n".join(f"来源：《{hit.title}》\n{hit.content}" for hit in hits)
-    return content, {"status": "hit"}
+    return content, artifact
 
 
 def web_fallback_request(messages: list[AnyMessage]) -> tuple[str, str] | None:

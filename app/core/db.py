@@ -1,4 +1,4 @@
-"""管理 PostgreSQL 连接，初始化知识库、会话、复盘、沟通分析、沟通评分、模拟练习和个人 Memory 表。"""
+"""管理 PostgreSQL 连接，初始化知识库、会话、个人记忆和公共案例等业务表。"""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -146,6 +146,30 @@ def init_db() -> None:
             """
             CREATE INDEX IF NOT EXISTS user_memory_owner_updated
             ON user_memory (user_id, updated_at DESC)
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS public_cases (
+                id UUID PRIMARY KEY,
+                memory_id UUID UNIQUE NOT NULL REFERENCES user_memory(id) ON DELETE CASCADE,
+                memory_revision BIGINT NOT NULL,
+                summary TEXT NOT NULL CHECK (char_length(summary) BETWEEN 12 AND 400),
+                authorized_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                author_deidentified BOOLEAN NOT NULL CHECK (author_deidentified),
+                status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+                reviewed_at TIMESTAMPTZ,
+                embedding JSONB,
+                dim INTEGER,
+                embed_model TEXT,
+                CHECK ((status = 'pending') = (reviewed_at IS NULL)),
+                CHECK (
+                    (status = 'approved' AND embedding IS NOT NULL AND dim IS NOT NULL
+                        AND dim > 0 AND embed_model IS NOT NULL)
+                    OR
+                    (status IN ('pending', 'rejected') AND embedding IS NULL AND dim IS NULL AND embed_model IS NULL)
+                )
+            )
             """
         )
         # 聊天复盘存档（REQ-03"复盘结果可存档"）；detail 存结构化复盘全文。

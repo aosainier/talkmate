@@ -44,8 +44,15 @@ def fake_embedder(monkeypatch):
     fake = FakeEmbedder()
     monkeypatch.setattr("app.rag.embedder.get_embedder", lambda: fake)
     monkeypatch.setattr("app.rag.store.get_embedder", lambda: fake)
+    monkeypatch.setattr("app.rag.public_cases.get_embedder", lambda: fake)
     monkeypatch.setattr("scripts.ingest_knowledge.get_embedder", lambda: fake)
     return fake
+
+
+@pytest.fixture(autouse=True)
+def isolate_public_case_search(monkeypatch):
+    """普通工作流测试不读取项目公共案例，案例测试使用独立数据库。"""
+    monkeypatch.setattr("app.agent.tools.search_public_cases", lambda query: [])
 
 
 @pytest.fixture(autouse=True)

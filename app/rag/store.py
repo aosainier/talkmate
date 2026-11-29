@@ -126,20 +126,21 @@ def search_knowledge(query: str, top_k: int = 4) -> list[SearchHit]:
         vectors = get_embedder().embed_texts([query])
     except EmbeddingError as exc:
         raise KnowledgeSearchError("无法生成查询向量。") from exc
-    query_vector = _unit_vector(vectors[0]) if len(vectors) == 1 else None
+    query_vector = unit_vector(vectors[0]) if len(vectors) == 1 else None
     if query_vector is None:
         raise KnowledgeSearchError("查询向量的维度或数值无效。")
 
     hits = []
     for doc_id, title, category, chunk_index, content, vector in candidates:
-        unit_vector = _unit_vector(vector)
-        if unit_vector is not None:
-            score = fsum(a * b for a, b in zip(query_vector, unit_vector))
+        candidate_vector = unit_vector(vector)
+        if candidate_vector is not None:
+            score = fsum(a * b for a, b in zip(query_vector, candidate_vector))
             hits.append(SearchHit(doc_id, title, category, chunk_index, content, score))
     return sorted(hits, key=lambda hit: (-hit.score, hit.doc_id, hit.chunk_index))[:top_k]
 
 
-def _unit_vector(vector: object) -> list[float] | None:
+def unit_vector(vector: object) -> list[float] | None:
+    """校验当前模型的向量维度和数值，再转换成可计算余弦的单位向量。"""
     if not isinstance(vector, list) or len(vector) != EMBEDDING_DIMENSIONS:
         return None
     if not all(type(value) in (float, int) and isfinite(value) for value in vector):

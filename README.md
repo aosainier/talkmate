@@ -166,7 +166,7 @@ PostgreSQL 保存完整的用户提问与助手回复。LangGraph 检查点用�
 
 - [x] 步骤 24：独立 MCP 工具服务
 - [x] 步骤 25：LangGraph 接入 MCP 工具，保留本地调用
-- [ ] 步骤 26：公共经验案例库与审核
+- [x] 步骤 26：公共经验案例库与授权、脱敏、人工审核
 - [ ] 步骤 27：知识库持续完善流程
 
 #### 步骤 24 本地验证
@@ -194,5 +194,36 @@ uv run --locked --offline pytest tests/test_mcp_chat.py -q
 ```
 
 对照测试覆盖知识命中、公开搜索接管、双未命中记录缺口和 MCP 连接故障，并通过本机 PostgreSQL 验证两种模式向聊天注入的已确认记忆一致。
+
+#### 步骤 26 公共经验案例
+
+在项目根目录运行初始化命令创建案例表。案例提交、审核和撤回由可访问本机项目与数据库的受信任操作者执行。
+
+```powershell
+uv run python -c "from app.core.db import init_db; init_db()"
+```
+
+1. 用户先通过个人 Memory 的修改及确认流程得到 `confirmed` 的 `learning_case`，记录其 ID 与当前 `revision`。
+2. 用户准备并授权一份 12～400 字的 UTF-8 摘要，只写可独立理解的沟通方法，去掉姓名、组织、地点、联系方式、可识别的组合信息和私人对话原文。提交方核对后提交。下面的 ID、归属和版本号需替换为实际值。
+
+   ```powershell
+   uv run python -m scripts.public_cases submit "MEMORY_ID" --user-id "demo-user" --revision 2 --summary-file "summary.txt" --consent --deidentified
+   ```
+
+3. 审核者通过 `pending` 查看授权的摘要，检查内容价值和残余识别风险，再选择 `approve` 或 `reject`。通过时使用当前 Embedding 模型向量化。
+
+   ```powershell
+   uv run python -m scripts.public_cases pending
+   uv run python -m scripts.public_cases approve "CASE_ID" --verified-deidentified
+   uv run python -m scripts.public_cases reject "CASE_ID"
+   ```
+
+4. 用户可撤回授权。删除原个人记忆时，关联公共案例也会删除。
+
+   ```powershell
+   uv run python -m scripts.public_cases withdraw "CASE_ID" --user-id "demo-user"
+   ```
+
+聊天只把相关的已批准摘要交给建议节点作备选思路。个人记忆原文与归属信息留在原表。测试使用本机隔离数据库和离线替身，运行 `uv run --locked --offline pytest tests/test_public_cases.py -q` 验收。
 
 第二～第五阶段的开发交接说明见 [docs/HANDOFF-PHASE2-5.md](docs/HANDOFF-PHASE2-5.md)。
