@@ -1,0 +1,28 @@
+# 仅向构建器发送镜像所需的项目文件。
+**
+!Dockerfile
+!.dockerignore
+!pyproject.toml
+!uv.lock
+!app/
+!app/**
+!mcp_server/
+!mcp_server/**
+!data/
+!data/knowledge/
+!data/knowledge/**
+!scripts/
+!scripts/ingest_knowledge.py
+!scripts/search_knowledge.py
+!scripts/list_gaps.py
+!scripts/public_cases.py
+!scripts/knowledge_supplements.py
+
+# 允许的目录中也排除本地配置、密钥和缓存。
+**/.env*
+**/.git
+**/.venv
+**/__pycache__
+**/*.py[cod]
+**/*.pem
+**/*.key

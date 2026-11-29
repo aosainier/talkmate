@@ -256,4 +256,32 @@ uv run python -c "from app.core.db import init_db; init_db()"
 
 离线验收使用 `uv run --locked --offline pytest tests/test_knowledge_supplements.py -q`。
 
+### 第五阶段：部署与完善
+
+- [x] 步骤 28：后端 Docker 打包文件
+- [ ] 步骤 29：Docker Compose 联动 PostgreSQL
+- [ ] 步骤 30：容器化前端对接
+- [ ] 步骤 31：日志与异常完善
+- [ ] 步骤 32：接口与端到端测试
+- [ ] 步骤 33：安全检查
+
+#### 步骤 28 构建和验证后端镜像
+
+在项目根目录使用可运行 Linux 容器的 Docker 引擎构建。镜像使用 Python 3.12 slim 和 `uv.lock`，以普通用户运行 FastAPI，容器端口为 `8000`。
+
+```powershell
+docker build -t talkmate-backend:local .
+docker run --rm -p 127.0.0.1:18000:8000 talkmate-backend:local
+```
+
+看到 Uvicorn 启动后，从另一个终端验证接口。
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:18000/health
+```
+
+健康检查访问 FastAPI 的 `/health`。运行聊天或知识库命令时，通过容器环境变量或 `docker run --env-file .env` 提供已有配置。此时 `DATABASE_URL` 要指向容器可访问的 PostgreSQL。密钥文件由构建上下文排除。
+
+本机已验证 Linux 运行依赖可解析，容器构建与启动验收待 Docker Linux 引擎可用后执行。
+
 第二～第五阶段的开发交接说明见 [docs/HANDOFF-PHASE2-5.md](docs/HANDOFF-PHASE2-5.md)。

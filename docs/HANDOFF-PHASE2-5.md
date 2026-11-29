@@ -304,7 +304,7 @@ START → intent ──┬─(问题解决)→ problem_check ─(信息不足:�
 
 ## 5. 第五阶段：部署与完善（步骤 28~33）
 
-- **步骤 28**：后端 Dockerfile（python slim + uv，多阶段构建）；`.dockerignore`。
+- **步骤 28**：后端多阶段 `Dockerfile` 和 `.dockerignore` 已就绪。用 Python slim 和 uv 按锁文件安装依赖，运行镜像包含 MCP 模块和知识维护脚本。构建和健康检查命令见 README。
 - **步骤 29**：`docker-compose.yml`：postgres(+pgvector，若 D1 选了 b) + backend；环境变量统一管理，敏感项不写死。
 - **步骤 30**：前端对接：RuoYi-Vue3 增加聊天页（axios 调 `/api/chat`、历史、Memory 确认界面）；构建产物由 nginx 容器服务；CORS 从 `*` 收紧到实际域名。
 - **步骤 31**：日志与异常：统一日志格式、请求耗时、LLM 调用耗时与 token 用量记录；接口错误码整理成文档。
