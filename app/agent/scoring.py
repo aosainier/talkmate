@@ -21,7 +21,7 @@
 from statistics import mean
 from typing import Literal, get_args
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel
 
 from app.agent.analysis import Dimension
@@ -94,18 +94,19 @@ def _score_history_text(history: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def generate_chat_score(scope: ScoreScope, material: list) -> ChatScore:
+def generate_chat_score(
+    scope: ScoreScope, *, transcript: str | None, history: list[dict] | None
+) -> ChatScore:
     """生成结构化评分并施加程序规则。
 
-    scope=single 时 material 是对话消息列表；scope=long_term 时
-    material 是已存档单次评分摘要（State.score_history）。
+    单次评分读取准备好的对话文本，长期评分读取已存档的单次评分摘要。
     结构化调用失败或规则过滤后无有效项时抛出异常，由节点走降级路径。
     """
     if scope == "long_term":
-        material_text = _score_history_text(material)
+        material_text = _score_history_text(history or [])
         source_note = "材料是该用户跨会话的历史单次评分摘要。"
     else:
-        material_text = _transcript(material)
+        material_text = transcript or ""
         source_note = "材料是一次完整的对话记录。"
     result = get_llm().with_structured_output(ChatScore).invoke(
         [
@@ -175,13 +176,13 @@ def long_term_refusal(count: int) -> str:
     )
 
 
-def degraded_score(messages: list) -> str:
+def degraded_score(transcript: str) -> str:
     """结构化评分不可用时的文本降级：一次普通生成，不给分数。"""
     try:
         response = get_llm().invoke(
             [
                 SystemMessage(content=_DEGRADED_PROMPT),
-                HumanMessage(content=f"对话材料：\n{_transcript(messages)}"),
+                HumanMessage(content=f"对话材料：\n{transcript}"),
             ]
         )
         text = response.content if isinstance(response.content, str) else str(response.content)
@@ -214,16 +215,3 @@ def format_score(score: ChatScore) -> str:
     lines += ["【评分标准】"] + bullets(score.standards) + [""]
     lines += ["【本次评分的局限】"] + bullets(score.limitations)
     return "\n".join(lines).strip()
-
-
-def _transcript(messages: list) -> str:
-    usable = [m for m in messages if isinstance(m, (HumanMessage, AIMessage))]
-    return "\n".join(
-        f"{'用户' if isinstance(m, HumanMessage) else '助手'}: {_content_text(m)}"
-        for m in usable
-    )
-
-
-def _content_text(message) -> str:
-    content = message.content
-    return content if isinstance(content, str) else str(content)

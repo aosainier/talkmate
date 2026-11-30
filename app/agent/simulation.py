@@ -337,7 +337,7 @@ def generate_coach_advice(config: dict, messages: list) -> str:
         response = get_llm().invoke(
             [
                 SystemMessage(content=_COACH_PROMPT.format(role_card=_role_card(config))),
-                HumanMessage(content=f"最近对话：\n{_transcript(messages)}"),
+                HumanMessage(content=f"最近对话：\n{build_simulation_transcript(messages)}"),
             ]
         )
         text = response.content if isinstance(response.content, str) else str(response.content)
@@ -346,12 +346,12 @@ def generate_coach_advice(config: dict, messages: list) -> str:
     return f"【暂停 · 教练建议】\n{text.strip()}"
 
 
-def generate_simulation_review(config: dict, messages: list) -> dict:
+def generate_simulation_review(config: dict, transcript: str) -> dict:
     """生成结构化场景化复盘；失败/返回空时抛出异常，由节点走简版复盘。"""
     result = get_llm().with_structured_output(SimulationReview).invoke(
         [
             SystemMessage(content=_REVIEW_PROMPT.format(role_card=_role_card(config))),
-            HumanMessage(content=f"本次练习的完整对话：\n{_transcript(messages)}"),
+            HumanMessage(content=f"本次练习的完整对话：\n{transcript}"),
         ]
     )
     if result is None:
@@ -359,7 +359,7 @@ def generate_simulation_review(config: dict, messages: list) -> dict:
     return result.model_copy(update={"suggestions": result.suggestions[:2]}).model_dump(mode="json")
 
 
-def degraded_review(config: dict, messages: list) -> str:
+def degraded_review(config: dict, transcript: str) -> str:
     """结构化复盘不可用时的简版文字复盘。"""
     try:
         response = get_llm().invoke(
@@ -367,7 +367,7 @@ def degraded_review(config: dict, messages: list) -> str:
                 SystemMessage(
                     content=_DEGRADED_REVIEW_PROMPT.format(role_card=_role_card(config))
                 ),
-                HumanMessage(content=f"本次练习的完整对话：\n{_transcript(messages)}"),
+                HumanMessage(content=f"本次练习的完整对话：\n{transcript}"),
             ]
         )
         text = response.content if isinstance(response.content, str) else str(response.content)
@@ -427,13 +427,11 @@ def mode_switch_reply(mode: str) -> str:
 
 # ---- 上下文工具 ----
 
-def _transcript(messages: list) -> str:
-    usable = [m for m in messages if isinstance(m, (HumanMessage, AIMessage))][
-        -_TRANSCRIPT_LIMIT:
-    ]
+def build_simulation_transcript(messages: list) -> str:
+    """将最近的练习消息渲染成教练建议和复盘的材料。"""
     return "\n".join(
         f"{'用户' if isinstance(m, HumanMessage) else '角色/助手'}: {_content_text(m)}"
-        for m in usable
+        for m in _recent(messages)
     )
 
 

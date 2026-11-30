@@ -31,7 +31,7 @@ AnalysisSource = Literal["talkmate_session", "external_chat"]
 # 追问标记：出现在回复开头，用于在历史中识别"已经追问过背景"（无状态状态机）。
 CLARIFICATION_MARKER = "【分析需要背景】"
 _DEFAULT_LIMITATION = "背景信息不足，本次为基于现有材料的有限分析。"
-_TRANSCRIPT_LIMIT = 30
+ANALYSIS_TRANSCRIPT_LIMIT = 30
 
 
 class AnalysisFeasibility(BaseModel):
@@ -117,22 +117,23 @@ _DEGRADED_PROMPT = """用户请求沟通表现分析，但结构化分析暂时�
 再给一条温和的改进建议。明确说明这只是基于有限材料的初步观察，不做能力评价。"""
 
 
-def _transcript(messages: list) -> str:
-    usable = [m for m in messages if isinstance(m, (HumanMessage, AIMessage))][
-        -_TRANSCRIPT_LIMIT:
-    ]
+def build_chat_transcript(messages: list, *, limit: int | None = None) -> str:
+    """按分析和评分共用的格式渲染对话，按需只取最近的消息。"""
+    usable = [m for m in messages if isinstance(m, (HumanMessage, AIMessage))]
+    if limit is not None:
+        usable = usable[-limit:]
     return "\n".join(
         f"{'用户' if isinstance(m, HumanMessage) else '助手'}: {_content_text(m)}"
         for m in usable
     )
 
 
-def plan_chat_analysis(messages: list) -> AnalysisFeasibility:
+def plan_chat_analysis(transcript: str) -> AnalysisFeasibility:
     """判断来源与材料充分性。调用失败时抛出异常，由节点走降级路径。"""
     result = get_llm().with_structured_output(AnalysisFeasibility).invoke(
         [
             SystemMessage(content=_FEASIBILITY_PROMPT),
-            HumanMessage(content=f"对话材料：\n{_transcript(messages)}"),
+            HumanMessage(content=f"对话材料：\n{transcript}"),
         ]
     )
     if result is None:
@@ -149,7 +150,7 @@ def has_clarification_marker(messages: list) -> bool:
 
 
 def generate_chat_analysis(
-    feasibility: AnalysisFeasibility, messages: list, *, limited: bool
+    feasibility: AnalysisFeasibility, transcript: str, *, limited: bool
 ) -> ChatAnalysis:
     """生成结构化分析并施加程序规则。"""
     limited_note = (
@@ -163,7 +164,7 @@ def generate_chat_analysis(
             SystemMessage(content=_ANALYSIS_PROMPT),
             HumanMessage(
                 content=(
-                    f"对话材料：\n{_transcript(messages)}\n\n"
+                    f"对话材料：\n{transcript}\n\n"
                     f"判定来源：{feasibility.subject}。{limited_note}"
                 )
             ),
@@ -174,13 +175,13 @@ def generate_chat_analysis(
     return _apply_program_rules(result, limited=limited)
 
 
-def degraded_analysis(messages: list) -> str:
+def degraded_analysis(transcript: str) -> str:
     """结构化分析不可用时的文本降级：一次普通生成。"""
     try:
         response = get_llm().invoke(
             [
                 SystemMessage(content=_DEGRADED_PROMPT),
-                HumanMessage(content=f"对话材料：\n{_transcript(messages)}"),
+                HumanMessage(content=f"对话材料：\n{transcript}"),
             ]
         )
         text = response.content if isinstance(response.content, str) else str(response.content)

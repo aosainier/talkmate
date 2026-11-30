@@ -10,10 +10,12 @@
 
 import uuid
 from datetime import datetime, timezone
+from unittest.mock import Mock
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
+from app.agent import nodes
 from app.agent.analysis import (
     AnalysisFeasibility,
     ChatAnalysis,
@@ -74,7 +76,9 @@ def _analysis(**overrides) -> dict:
 # ---------- 节点级行为 ----------
 
 
-def test_external_sufficient_renders_full_analysis(make_graph):
+def test_external_sufficient_renders_full_analysis(make_graph, monkeypatch):
+    build_transcript = Mock(wraps=nodes.build_chat_transcript)
+    monkeypatch.setattr(nodes, "build_chat_transcript", build_transcript)
     graph, fake = make_graph(
         structured={
             **_analysis_intent(),
@@ -100,6 +104,10 @@ def test_external_sufficient_renders_full_analysis(make_graph):
     assert fake.structured_calls.get(AnalysisFeasibility, 0) == 1
     assert fake.structured_calls.get(ChatAnalysis, 0) == 1
     assert fake.chat_inputs == []
+    build_transcript.assert_called_once()
+    material = fake.structured_inputs[AnalysisFeasibility][0][-1].content
+    assert material == "对话材料：\n用户: 帮我分析这段微信聊天：我：就那样聊……她：嗯。"
+    assert fake.structured_inputs[ChatAnalysis][0][-1].content.startswith(material + "\n\n")
 
 
 def test_talkmate_session_source_is_labeled(make_graph):
@@ -235,6 +243,7 @@ def test_feasibility_failure_degrades_to_prose(make_graph):
     assert result["analysis"]["mode"] == "degraded"
     assert "初步观察" in result["messages"][-1].content
     assert len(fake.chat_inputs) == 1
+    assert fake.chat_inputs[0][-1].content == fake.structured_inputs[AnalysisFeasibility][0][-1].content
 
 
 # ---------- API 层（内存桩：存档隔离，历史不落外部原文） ----------

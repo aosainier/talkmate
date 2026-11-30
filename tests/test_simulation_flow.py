@@ -15,10 +15,12 @@
 """
 
 from datetime import datetime, timezone
+from unittest.mock import Mock
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
+from app.agent import nodes
 from app.agent.intent import INTENT_SIMULATION, IntentResult
 from app.agent.simulation import (
     IMMERSIVE_COACH_HINT,
@@ -427,6 +429,37 @@ def test_end_generates_scenario_review(make_graph):
     assert event["event"] == "finished"
     # 建议由程序截断到最多 2 条（模型给了 3 条）
     assert len(event["review"]["suggestions"]) == 2
+
+
+def test_simulation_review_fallback_reuses_transcript(make_graph, monkeypatch):
+    build_transcript = Mock(wraps=nodes.build_simulation_transcript)
+    monkeypatch.setattr(nodes, "build_simulation_transcript", build_transcript)
+    graph, fake = make_graph(
+        structured=_simulation_intent(),
+        structured_error={SimulationReview: RuntimeError("结构化复盘不可用")},
+        replies=[AIMessage(content="你先介绍了自己，也给了对方接话的机会。")],
+    )
+
+    result = graph.invoke(
+        {
+            "messages": [
+                HumanMessage(content="开始练习"),
+                AIMessage(content="你好呀"),
+                HumanMessage(content="我叫小赵，你呢？"),
+                AIMessage(content="我是小雅"),
+                HumanMessage(content="结束练习"),
+            ],
+            "active_simulation": _active(),
+        },
+        _cfg("t1"),
+    )
+
+    assert result["next_action"] == "simulation_finished"
+    assert result["simulation"]["review"]["mode"] == "degraded"
+    build_transcript.assert_called_once()
+    material = fake.structured_inputs[SimulationReview][0][-1].content
+    assert "角色/助手: 我是小雅" in material
+    assert fake.chat_inputs[0][-1].content == material
 
 
 @pytest.mark.parametrize("text", ["结束练习", "不练了", "就练到这吧。", "就到这儿吧。"])

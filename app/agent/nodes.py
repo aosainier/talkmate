@@ -30,8 +30,10 @@ from app.agent.intent import (
     classify_intent_result,
 )
 from app.agent.analysis import (
+    ANALYSIS_TRANSCRIPT_LIMIT,
     AnalysisFeasibility,
     CLARIFICATION_MARKER,
+    build_chat_transcript,
     degraded_analysis,
     format_analysis,
     generate_chat_analysis,
@@ -57,6 +59,7 @@ from app.agent.simulation import (
     SCENARIO_MENU,
     TOO_SHORT_END,
     build_config,
+    build_simulation_transcript,
     degraded_review,
     fallback_config,
     format_review_reply,
@@ -341,11 +344,12 @@ def _simulation_end(active: dict, messages: list) -> dict:
             "simulation": {"event": "finished", "review": None},
             "next_action": "simulation_finished",
         }
+    transcript = build_simulation_transcript(usable)
     try:
-        review = generate_simulation_review(active, messages)
+        review = generate_simulation_review(active, transcript)
         text = format_review_reply(review)
     except Exception:
-        text = degraded_review(active, messages)
+        text = degraded_review(active, transcript)
         review = {"mode": "degraded", "summary": text}
     return {
         "messages": [AIMessage(content=text)],
@@ -380,13 +384,14 @@ def chat_analysis_node(state: ChatState) -> dict:
     if pending:
         material = HumanMessage(content=f"[此前提交的分析材料（未存档）]\n{pending}")
         messages = [*messages[:-1], material, *messages[-1:]]
+    transcript = build_chat_transcript(messages, limit=ANALYSIS_TRANSCRIPT_LIMIT)
     try:
-        feasibility = plan_chat_analysis(messages)
+        feasibility = plan_chat_analysis(transcript)
     except Exception:
         feasibility = None
 
     if feasibility is None:
-        text = degraded_analysis(messages)
+        text = degraded_analysis(transcript)
         return {
             "messages": [AIMessage(content=text)],
             "analysis": {"mode": "degraded", "conclusion": text},
@@ -397,7 +402,11 @@ def chat_analysis_node(state: ChatState) -> dict:
         return _growth_trajectory_reply(state)
 
     if feasibility.request == "scoring":
-        return _run_scoring(state, feasibility)
+        # 评分沿用完整的会话消息，分析追问材料与超出分析窗口的历史会改变两者范围。
+        score_transcript = None
+        if not pending and len(messages) <= ANALYSIS_TRANSCRIPT_LIMIT:
+            score_transcript = transcript
+        return _run_scoring(state, feasibility, score_transcript)
 
     if feasibility.subject == "talkmate_session" and not any(
         isinstance(m, AIMessage) for m in messages
@@ -422,7 +431,7 @@ def chat_analysis_node(state: ChatState) -> dict:
         }
 
     analysis = generate_chat_analysis(
-        feasibility, messages, limited=not feasibility.sufficient
+        feasibility, transcript, limited=not feasibility.sufficient
     )
     if analysis.subject != feasibility.subject:
         # 结论的来源标签强制对齐程序判定的来源（同上，不依赖模型自觉）
@@ -453,7 +462,9 @@ def _growth_trajectory_reply(state: ChatState) -> dict:
     }
 
 
-def _run_scoring(state: ChatState, feasibility: AnalysisFeasibility) -> dict:
+def _run_scoring(
+    state: ChatState, feasibility: AnalysisFeasibility, transcript: str | None
+) -> dict:
     """沟通评分工作流（REQ-05）：单次/长期两种，关键闸门由程序控制。
 
     - 单次：材料是当前会话记录；模型判断材料充分性，不足时只回一句邀请补充；
@@ -464,7 +475,6 @@ def _run_scoring(state: ChatState, feasibility: AnalysisFeasibility) -> dict:
     评分结论写入 State.score，由 API 层存档（chat_scores 表，只存结论）；
     评分轮同样走聊天分析意图、不写入会话记录。
     """
-    messages = state["messages"]
     # 模型没填 score_mode 时保守回落到单次（只用当前材料，不臆测历史数据）
     scope = (
         feasibility.score_mode
@@ -472,6 +482,7 @@ def _run_scoring(state: ChatState, feasibility: AnalysisFeasibility) -> dict:
         else "single"
     )
 
+    history = None
     if scope == "long_term":
         history = [
             record
@@ -483,22 +494,23 @@ def _run_scoring(state: ChatState, feasibility: AnalysisFeasibility) -> dict:
                 "messages": [AIMessage(content=long_term_refusal(len(history)))],
                 "next_action": "score_need_history",
             }
-        material: list = history
-    else:
-        if not feasibility.sufficient:
-            question = feasibility.clarification_question or (
-                "我们还没聊多少实质内容，先聊几句你最想聊的事，我再帮你评分？"
-            )
-            return {
-                "messages": [AIMessage(content=question)],
-                "next_action": "score_need_material",
-            }
-        material = messages
+    elif not feasibility.sufficient:
+        question = feasibility.clarification_question or (
+            "我们还没聊多少实质内容，先聊几句你最想聊的事，我再帮你评分？"
+        )
+        return {
+            "messages": [AIMessage(content=question)],
+            "next_action": "score_need_material",
+        }
+    elif transcript is None:
+        transcript = build_chat_transcript(state["messages"])
 
     try:
-        score = generate_chat_score(scope, material)
+        score = generate_chat_score(scope, transcript=transcript, history=history)
     except Exception:
-        text = degraded_score(messages)
+        if transcript is None:
+            transcript = build_chat_transcript(state["messages"])
+        text = degraded_score(transcript)
         return {
             "messages": [AIMessage(content=text)],
             "score": {"mode": "degraded", "conclusion": text},

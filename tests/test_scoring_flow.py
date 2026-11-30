@@ -12,10 +12,12 @@
 """
 
 from datetime import datetime, timezone
+from unittest.mock import Mock
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
+from app.agent import nodes
 from app.agent.analysis import AnalysisFeasibility
 from app.agent.intent import INTENT_CHAT_ANALYSIS, IntentResult
 from app.agent.scoring import ChatScore, DimensionScore
@@ -227,20 +229,40 @@ def test_personality_dimension_is_dropped_and_empty_score_degrades(make_graph):
     assert len(fake.chat_inputs) == 1
 
 
-def test_structured_failure_degrades_to_prose(make_graph):
+@pytest.mark.parametrize(
+    ("prior_count", "pending", "expected_builds"),
+    [(0, None, 1), (0, "仅供分析的材料", 2), (30, None, 2)],
+)
+def test_structured_failure_degrades_to_prose(
+    make_graph, monkeypatch, prior_count, pending, expected_builds
+):
+    build_transcript = Mock(wraps=nodes.build_chat_transcript)
+    monkeypatch.setattr(nodes, "build_chat_transcript", build_transcript)
     graph, fake = make_graph(
         structured={**_analysis_intent(), **_scoring_feasible()},
         structured_error={ChatScore: RuntimeError("结构化不可用")},
         replies=[AIMessage(content="点评：你这次提问很主动，暂时无法生成结构化评分。")],
     )
 
+    messages = [HumanMessage(content=f"历史消息 {i}") for i in range(prior_count)]
+    messages.append(HumanMessage(content="打个分"))
     result = graph.invoke(
-        {"messages": [HumanMessage(content="打个分")]}, _cfg("t1")
+        {"messages": messages, "analysis_pending_material": pending}, _cfg("t1")
     )
 
     assert result["next_action"] == "score_degraded"
     assert "暂时无法生成结构化评分" in result["messages"][-1].content
     assert len(fake.chat_inputs) == 1
+    assert build_transcript.call_count == expected_builds
+    feasibility_prompt = fake.structured_inputs[AnalysisFeasibility][0][-1].content
+    if pending:
+        assert pending in feasibility_prompt
+    if prior_count:
+        assert "历史消息 0" not in feasibility_prompt
+    score_transcript = "\n".join(f"用户: {message.content}" for message in messages)
+    score_prompt = fake.structured_inputs[ChatScore][0][-1].content
+    assert score_prompt.startswith(f"评分材料：\n{score_transcript}\n\n")
+    assert fake.chat_inputs[0][-1].content == f"对话材料：\n{score_transcript}"
 
 
 def test_single_insufficient_material_asks_first(make_graph):
