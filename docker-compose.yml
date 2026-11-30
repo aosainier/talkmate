@@ -1,0 +1,41 @@
+# 联动后端和独立的 PostgreSQL，数据库通过 Compose 内部网络访问。
+name: talkmate
+
+services:
+  postgres:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_DB: talkmate
+      POSTGRES_USER: talkmate
+      POSTGRES_PASSWORD: ${TALKMATE_POSTGRES_PASSWORD:?set TALKMATE_POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "talkmate", "-d", "talkmate"]
+      interval: 5s
+      timeout: 3s
+      start_period: 10s
+      retries: 12
+
+  backend:
+    build: .
+    image: talkmate-backend:local
+    env_file: .env
+    environment:
+      # 由 libpq 单独读取密码，密码中的特殊字符无需写入连接 URI。
+      DATABASE_URL: postgresql://talkmate@postgres:5432/talkmate
+      PGPASSWORD: ${TALKMATE_POSTGRES_PASSWORD:?set TALKMATE_POSTGRES_PASSWORD in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        python -c 'from app.core.db import init_db; init_db()'
+        exec python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "127.0.0.1:${TALKMATE_BACKEND_PORT:-8000}:8000"
+
+volumes:
+  postgres_data:

@@ -259,7 +259,7 @@ uv run python -c "from app.core.db import init_db; init_db()"
 ### 第五阶段：部署与完善
 
 - [x] 步骤 28：后端 Docker 打包文件
-- [ ] 步骤 29：Docker Compose 联动 PostgreSQL
+- [x] 步骤 29：Docker Compose 联动 PostgreSQL
 - [ ] 步骤 30：容器化前端对接
 - [ ] 步骤 31：日志与异常完善
 - [ ] 步骤 32：接口与端到端测试
@@ -282,7 +282,23 @@ Invoke-RestMethod http://127.0.0.1:18000/health
 
 健康检查访问 FastAPI 的 `/health`。运行聊天或知识库命令时，通过容器环境变量或 `docker run --env-file .env` 提供已有配置。此时 `DATABASE_URL` 要指向容器可访问的 PostgreSQL。密钥文件由构建上下文排除。
 
-本机已验证 Linux 运行依赖可解析，容器构建与启动验收待 Docker Linux 引擎可用后执行。
+Linux 镜像构建与容器健康检查已随步骤 29 验证。
+
+#### 步骤 29 用 Docker Compose 启动后端和 PostgreSQL
+
+启动 Docker Desktop 的 Linux 引擎。在项目根目录的 `.env` 填写 `TALKMATE_POSTGRES_PASSWORD`，作为这套容器数据库的独立密码。Compose 使用现有的模型和搜索配置，后端通过 `postgres:5432` 连接内部数据库。直接在 Windows 上运行后端时，仍用 `.env` 中的 `DATABASE_URL`。
+
+```powershell
+docker compose config --quiet
+docker compose up --build --wait --wait-timeout 120
+docker compose ps
+Invoke-RestMethod http://127.0.0.1:8000/health
+docker compose exec backend python -c "from app.core.db import check_connection; print(check_connection())"
+```
+
+PostgreSQL 通过健康检查后，后端先初始化业务表，再启动 FastAPI。连库检查成功时打印 `OK`。后端默认在本机 `8000` 端口提供服务，可用 `.env` 的 `TALKMATE_BACKEND_PORT` 调整本机端口。
+
+容器数据库从空库初始化，数据保存在 `talkmate_postgres_data` 命名卷中。用 `docker compose down` 停止这套服务并保留数据，用 `docker compose up --wait` 可再次启动。
 
 #### 后端并发与 Uvicorn worker
 
