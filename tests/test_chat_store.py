@@ -85,3 +85,36 @@ def test_http_chat_restores_context_from_postgres_after_a_fresh_graph(chat_db, m
         assert restarted.post("/api/chat", json={**request, "message": "接着聊"}).status_code == 200
 
     assert [message.content for message in fake.chat_inputs[-1][1:]] == ["初次聊天", "fake-reply", "接着聊"]
+
+
+def test_long_history_keeps_model_context_bounded_and_api_history_complete(chat_db, make_fake_llm):
+    fake = make_fake_llm()
+    with chat_db() as connection:
+        connection.execute("INSERT INTO users (id) VALUES ('owner')")
+        connection.execute("INSERT INTO chat_sessions (thread_id, user_id, revision) VALUES ('long', 'owner', 50)")
+        connection.execute(
+            """
+            INSERT INTO chat_messages (thread_id, role, content)
+            SELECT 'long', CASE WHEN i % 2 = 1 THEN 'user' ELSE 'assistant' END, '历史-' || i
+            FROM generate_series(1, 100) AS i ORDER BY i
+            """
+        )
+
+    recent = store.read_history("long", "owner")
+    assert recent.revision == 50
+    assert [message.content for message in recent.messages] == [f"历史-{i}" for i in range(71, 101)]
+
+    with TestClient(create_app()) as client:
+        response = client.post("/api/chat", json={"thread_id": "long", "user_id": "owner", "message": "接着聊"})
+        assert response.status_code == 200
+        history = client.get("/api/chat/long/history", params={"user_id": "owner"})
+        assert history.status_code == 200
+        assert [message["content"] for message in history.json()["messages"]] == [
+            *(f"历史-{i}" for i in range(1, 101)), "接着聊", "fake-reply",
+        ]
+
+    prompt = fake.chat_inputs[-1]
+    assert len(prompt) == 31
+    assert [message.content for message in prompt[1:]] == [
+        *(f"历史-{i}" for i in range(72, 101)), "接着聊",
+    ]

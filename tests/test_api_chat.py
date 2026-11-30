@@ -21,7 +21,7 @@ from app.main import app
 def client(monkeypatch):
     sessions: dict[str, tuple[str | None, SessionHistory]] = {}
 
-    def read_history(thread_id, user_id):
+    def read_history(thread_id, user_id, *, limit=None):
         if thread_id not in sessions:
             return SessionHistory(revision=0, messages=[])
         owner, history = sessions[thread_id]
@@ -154,7 +154,7 @@ def test_wrong_owner_cannot_read_or_append_to_a_session(make_fake_llm, client, o
 def test_storage_read_error_returns_503_without_calling_model(make_fake_llm, client, monkeypatch):
     fake = make_fake_llm()
 
-    def unavailable(*args):
+    def unavailable(*args, **kwargs):
         raise ChatStorageUnavailable("数据库内部信息")
 
     monkeypatch.setattr(chat_api, "read_history", unavailable)

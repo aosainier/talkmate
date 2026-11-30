@@ -70,6 +70,7 @@ from app.agent.simulation import (
 )
 from app.agent.state import ChatState
 from app.agent.tools import PS_TOOLS, web_fallback_request
+from app.chat import CHAT_CONTEXT_LIMIT
 from app.core.llm import get_llm
 
 # ---- 问题解决：带工具的生成提示词（REQ-07 基调：温和有依据，不归咎不努力） ----
@@ -219,26 +220,25 @@ def emotional_sharing_node(state: ChatState) -> dict:
 
     判断失败降级为纯共情——宁可少给建议，不可强行给建议（REQ-01）。
     """
-    plan = plan_emotional_support(state["messages"])
+    recent = state["messages"][-CHAT_CONTEXT_LIMIT:]
+    plan = plan_emotional_support(recent)
     support = plan.support_type if plan is not None else "pure_empathy"
 
-    messages = [SystemMessage(content=_EMOTIONAL_PROMPTS[support])] + list(
-        state["messages"]
-    )
+    messages = [SystemMessage(content=_EMOTIONAL_PROMPTS[support]), *recent]
     response = get_llm().invoke(messages)
     return {"messages": [response], "next_action": f"emotion:{support}"}
 
 
 def explore_guide_node(state: ChatState) -> dict:
     """探索引导工作流：提问策略由提示词承载，引导用户具体化。"""
-    messages = [_reply_prompt(_EXPLORE_PROMPT, state)] + list(state["messages"])
+    messages = [_reply_prompt(_EXPLORE_PROMPT, state), *state["messages"][-CHAT_CONTEXT_LIMIT:]]
     response = get_llm().invoke(messages)
     return {"messages": [response], "next_action": "guide_question"}
 
 
 def normal_chat_node(state: ChatState) -> dict:
     """普通交流工作流：朋友式自然闲聊。"""
-    messages = [_reply_prompt(_NORMAL_PROMPT, state)] + list(state["messages"])
+    messages = [_reply_prompt(_NORMAL_PROMPT, state), *state["messages"][-CHAT_CONTEXT_LIMIT:]]
     response = get_llm().invoke(messages)
     return {"messages": [response], "next_action": "casual_chat"}
 

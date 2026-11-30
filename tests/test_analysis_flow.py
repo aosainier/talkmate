@@ -250,7 +250,7 @@ def _api_client(monkeypatch):
 
     sessions = {}
 
-    def read_history(thread_id, user_id):
+    def read_history(thread_id, user_id, *, limit=None):
         if thread_id not in sessions:
             return SessionHistory(revision=0, messages=[])
         owner, history = sessions[thread_id]

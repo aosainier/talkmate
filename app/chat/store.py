@@ -7,6 +7,7 @@ from typing import Literal
 import psycopg
 from psycopg.types.json import Jsonb
 
+from app.chat import CHAT_CONTEXT_LIMIT
 from app.core.db import DatabaseNotConfiguredError, get_connection
 
 
@@ -38,20 +39,25 @@ class ChatStorageUnavailable(RuntimeError):
     """PostgreSQL 暂时无法读写会话。"""
 
 
-def read_history(thread_id: str, user_id: str | None) -> SessionHistory:
-    """同一条查询读取会话版本和当前用户可见的全部消息。"""
+def read_history(
+    thread_id: str, user_id: str | None, *, limit: int | None = CHAT_CONTEXT_LIMIT,
+) -> SessionHistory:
+    """在同一快照读取会话版本和最近消息，显式传 None 时读取完整历史。"""
     try:
         with get_connection() as connection:
             rows = connection.execute(
                 """
                 SELECT s.user_id, s.revision, m.role, m.content
                 FROM chat_sessions s
-                LEFT JOIN chat_messages m
-                    ON m.thread_id = s.thread_id AND s.user_id IS NOT DISTINCT FROM %s
+                LEFT JOIN LATERAL (
+                    SELECT id, role, content FROM chat_messages
+                    WHERE thread_id = s.thread_id AND s.user_id IS NOT DISTINCT FROM %s
+                    ORDER BY id DESC LIMIT %s
+                ) m ON TRUE
                 WHERE s.thread_id = %s
                 ORDER BY m.id
                 """,
-                (user_id, thread_id),
+                (user_id, limit, thread_id),
             ).fetchall()
     except (DatabaseNotConfiguredError, psycopg.Error) as exc:
         raise ChatStorageUnavailable from exc

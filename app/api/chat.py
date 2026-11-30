@@ -16,6 +16,7 @@ from app.agent.graph import get_chat_graph
 from app.core.db import connection_scope
 from app.agent.intent import INTENT_CHAT_ANALYSIS
 from app.agent.memory import extract_observation
+from app.chat import CHAT_CONTEXT_LIMIT
 from app.chat.store import (
     ChatStorageUnavailable,
     SessionChanged,
@@ -189,7 +190,7 @@ def chat(req: ChatRequest) -> ChatResponse:
             active_simulation = None
     messages = [
         HumanMessage(content=message.content) if message.role == "user" else AIMessage(content=message.content)
-        for message in snapshot.messages
+        for message in snapshot.messages[-(CHAT_CONTEXT_LIMIT - 1):]
     ]
     messages.append(HumanMessage(content=req.message))
 
@@ -413,7 +414,7 @@ def history(
 ) -> HistoryResponse:
     """按会话及归属读取已提交、可在前端展示的聊天消息。"""
     with _translate_storage_errors():
-        snapshot = read_history(thread_id, user_id)
+        snapshot = read_history(thread_id, user_id, limit=None)
     return HistoryResponse(
         thread_id=thread_id,
         messages=[HistoryMessage(role=message.role, content=message.content) for message in snapshot.messages],
