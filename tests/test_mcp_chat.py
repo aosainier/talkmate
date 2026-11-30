@@ -11,9 +11,11 @@ from psycopg.conninfo import make_conninfo
 
 from app.agent import mcp_client
 from app.agent.intent import INTENT_PROBLEM_SOLVING, IntentResult
+from app.agent.mcp_client import mcp_enabled
 from app.api import chat as chat_api
 from app.chat import store as chat_store
 from app.core import db
+from app.core.config import Settings
 from app.main import app
 from app.memory import store as memory_store
 from app.rag import store as knowledge_store
@@ -44,9 +46,15 @@ def test_graph_tool_results_match_in_both_modes(
             yield client
 
     monkeypatch.setattr(mcp_client, "_open_session", connect)
+    # 这里恢复真实开关，验证 Settings 的默认值可以避开 stdio 子进程。
+    monkeypatch.setattr(mcp_client, "mcp_enabled", mcp_enabled)
+    monkeypatch.delenv("TOOL_BACKEND", raising=False)
 
     def run(mode):
-        monkeypatch.setattr(mcp_client, "mcp_enabled", lambda: mode == "mcp")
+        settings = Settings(_env_file=None)
+        if mode == "mcp":
+            settings = settings.model_copy(update={"tool_backend": "mcp"})
+        monkeypatch.setattr(mcp_client, "get_settings", lambda: settings)
         graph, _ = make_graph(
             structured={IntentResult: IntentResult(
                 intent=INTENT_PROBLEM_SOLVING, confidence=0.95, reason="测试",

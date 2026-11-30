@@ -60,6 +60,7 @@
   (b) 默认 `tool_backend=internal`，MCP 仅作演示开关——(b) 同时消灭任务 LLM-4
   （MCP 端重复主进程已做过的检索与搜索，`mcp_server/server.py:60-75`）。
 - **验收**：mcp 模式一轮聊天 0 次子进程冷启动；或 internal 默认下回归测试全绿。
+- **结果**：采用方案 (b)。`internal` 已是默认配置，对照测试恢复真实配置开关，验证命中、缺口及异常路径均为零 MCP 会话启动。显式开启 MCP 时按调用启动子进程。
 
 ### 任务 5：_PENDING_ANALYSIS_MATERIAL 加 TTL 与条数上限
 
