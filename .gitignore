@@ -7,6 +7,9 @@ __pycache__/
 .venv/
 .pytest_cache/
 
+# 本机生成的前端部署产物
+/deploy/frontend/dist/
+
 # 编辑器
 .idea/
 .vscode/

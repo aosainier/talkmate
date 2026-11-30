@@ -260,7 +260,7 @@ uv run python -c "from app.core.db import init_db; init_db()"
 
 - [x] 步骤 28：后端 Docker 打包文件
 - [x] 步骤 29：Docker Compose 联动 PostgreSQL
-- [ ] 步骤 30：容器化前端对接
+- [x] 步骤 30：容器化前端对接
 - [ ] 步骤 31：日志与异常完善
 - [ ] 步骤 32：接口与端到端测试
 - [ ] 步骤 33：安全检查
@@ -299,6 +299,27 @@ docker compose exec backend python -c "from app.core.db import check_connection;
 PostgreSQL 通过健康检查后，后端先初始化业务表，再启动 FastAPI。连库检查成功时打印 `OK`。后端默认在本机 `8000` 端口提供服务，可用 `.env` 的 `TALKMATE_BACKEND_PORT` 调整本机端口。
 
 容器数据库从空库初始化，数据保存在 `talkmate_postgres_data` 命名卷中。用 `docker compose down` 停止这套服务并保留数据，用 `docker compose up --wait` 可再次启动。
+
+#### 步骤 30 用 Nginx 容器部署前端
+
+在本机用 RuoYi Vue 项目的 npm 命令构建生产产物，Nginx 容器从 `deploy/frontend/dist` 读取产物。
+
+```powershell
+cd D:\It\pythoncode\talkMate
+$frontendDir = 'D:\It\javacode\RuoYi\RuoYi-Vue3-master\RuoYi-Vue3-master'
+$distDir = Join-Path (Get-Location).Path 'deploy\frontend\dist'
+# 首次构建且缺少依赖时，先运行 npm --prefix $frontendDir ci
+$env:VITE_TALKMATE_API_BASE = '/talkmate-api'
+npm --prefix $frontendDir run build:prod -- --outDir $distDir --emptyOutDir
+docker compose -f docker-compose.yml -f docker-compose.frontend.yml up --build --wait --wait-timeout 120
+```
+
+在浏览器打开 `http://127.0.0.1:8080/talkmate`。Nginx 托管前端页面，并把 `/talkmate-api/` 下的请求转给后端。叠加配置把后端 CORS 来源收紧为该端口的 `127.0.0.1` 和 `localhost`。如果 `8080` 已被占用，在 `.env` 修改 `TALKMATE_WEB_PORT` 后用同一条 Compose 命令启动。
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8080/talkmate-api/health
+docker compose -f docker-compose.yml -f docker-compose.frontend.yml ps
+```
 
 #### 后端并发与 Uvicorn worker
 
