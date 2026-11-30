@@ -262,7 +262,7 @@ uv run python -c "from app.core.db import init_db; init_db()"
 - [x] 步骤 29：Docker Compose 联动 PostgreSQL
 - [x] 步骤 30：容器化前端对接
 - [x] 步骤 31：日志与异常完善
-- [ ] 步骤 32：接口与端到端测试
+- [x] 步骤 32：接口与端到端测试
 - [ ] 步骤 33：安全检查
 
 #### 步骤 28 构建和验证后端镜像
@@ -335,6 +335,16 @@ docker run --rm -p 127.0.0.1:18000:8000 talkmate-backend:local `
 #### 步骤 31 查看请求日志与接口错误码
 
 TalkMate 应用日志以单行 JSON 输出，通过 `X-Request-ID` 关联请求耗时、模型调用和供应商返回的 token 用量。接口响应格式和错误排查方式见 [API 错误码与日志](docs/API-ERRORS.md)。
+
+#### 步骤 32 运行离线接口与 Agent 验收
+
+在项目根目录运行下面的命令。验收脚本读取 `.env` 的 `DATABASE_URL`，需要本机 PostgreSQL 可达。模型、向量化和网页搜索使用离线替身，数据库写入在测试事务结束后回滚。
+
+```powershell
+uv run --locked --offline python -m scripts.acceptance_phase5
+```
+
+验收覆盖接口校验、故障响应和 CORS，以及复盘存档与记忆确认、分析评分与模拟练习存档、知识检索与历史读回。出现失败、跳过或外部 Python 网络尝试时，脚本返回非零退出码。上述用例也随全量 `pytest` 执行。
 
 ### 性能优化（docs/PERF-BACKLOG.md）
 
