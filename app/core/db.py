@@ -261,6 +261,13 @@ def init_db() -> None:
         )
         connection.execute(
             """
+            CREATE INDEX IF NOT EXISTS user_memory_confirmed_owner_topic_updated
+            ON user_memory (user_id, lower(topic), updated_at DESC, id DESC)
+            WHERE status = 'confirmed'
+            """
+        )
+        connection.execute(
+            """
             CREATE TABLE IF NOT EXISTS public_cases (
                 id UUID PRIMARY KEY,
                 memory_id UUID UNIQUE NOT NULL REFERENCES user_memory(id) ON DELETE CASCADE,

@@ -93,8 +93,7 @@
 ## P2 择机做
 
 - 四个列表端点加分页（默认 LIMIT 50）：`list_reviews/list_analyses/list_scores/list_simulations`。
-- `relevant_observations`（memory/store.py:180-193）加 `(user_id, status) WHERE status='confirmed'`
-  部分索引；中期换 pg_trgm 或向量召回。
+- [x] 已确认的个人记忆加部分索引。索引条件为 `status = 'confirmed'`，覆盖 `user_id`、`lower(topic)`、`updated_at DESC` 和 `id DESC`，与 `relevant_observations` 的筛选和排序一致。
 - growth timeline 排序列加 `(user_id, created_at DESC)` 索引（chat/store.py:604-617）。
 - `web_search.py:45` 模块级复用一个 httpx.Client。
 - Dockerfile：可选移除 `PYTHONDONTWRITEBYTECODE=1`；部署文档注明单进程 uvicorn 的并发上限

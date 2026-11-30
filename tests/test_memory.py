@@ -40,6 +40,21 @@ def memory_db(isolated_db, monkeypatch):
     return isolated_db
 
 
+def test_confirmed_memory_index_covers_owner_and_topic_order(memory_db):
+    with memory_db() as connection:
+        row = connection.execute(
+            """
+            SELECT pg_get_indexdef(indexrelid), pg_get_expr(indpred, indrelid)
+            FROM pg_index
+            WHERE indexrelid = to_regclass('user_memory_confirmed_owner_topic_updated')
+            """
+        ).fetchone()
+    assert row is not None
+    definition, predicate = row
+    assert "(user_id, lower(topic), updated_at DESC, id DESC)" in definition
+    assert "status = 'confirmed'" in predicate
+
+
 def test_memory_review_persists_only_confirmed_context(memory_db, make_fake_llm):
     user_id = "owner"
     source = "feedback"
