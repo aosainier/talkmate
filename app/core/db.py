@@ -366,6 +366,12 @@ def init_db() -> None:
             ON chat_scores (user_id, scope, id)
             """
         )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS chat_scores_user_created_at
+            ON chat_scores (user_id, created_at DESC)
+            """
+        )
         # 模拟练习（REQ-06）：配置 + 进行状态 + 结束后的场景化复盘。
         # user_id 可空与 chat_sessions 一致（匿名会话按 thread_id 归属）；
         # 每个会话同一时间只允许一个进行中的练习（partial unique index 兜底）。
@@ -405,6 +411,12 @@ def init_db() -> None:
             """
             CREATE INDEX IF NOT EXISTS simulations_user_id_id
             ON simulations (user_id, id)
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS simulations_user_created_at
+            ON simulations (user_id, created_at DESC)
             """
         )
 

@@ -94,7 +94,7 @@
 
 - [x] 复盘、分析、评分和模拟练习列表按 ID 倒序分页，使用 `limit`（默认 50，最大 100）和 `offset`（默认 0），保持数组响应。
 - [x] 已确认的个人记忆加部分索引。索引条件为 `status = 'confirmed'`，覆盖 `user_id`、`lower(topic)`、`updated_at DESC` 和 `id DESC`，与 `relevant_observations` 的筛选和排序一致。
-- growth timeline 排序列加 `(user_id, created_at DESC)` 索引（chat/store.py:604-617）。
+- [x] 成长轨迹的评分和模拟练习查询新增 `(user_id, created_at DESC)` 索引，个人记忆沿用 `(user_id, updated_at DESC)` 索引。
 - `web_search.py:45` 模块级复用一个 httpx.Client。
 - Dockerfile：可选移除 `PYTHONDONTWRITEBYTECODE=1`；部署文档注明单进程 uvicorn 的并发上限
   与加 `--workers` 的方法（LLM 串行链每请求占线程数秒~数十秒）。

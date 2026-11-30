@@ -160,6 +160,24 @@ def chat_db(isolated_db, monkeypatch):
     return isolated_db
 
 
+def test_growth_timeline_indexes_cover_user_and_recency(chat_db):
+    with chat_db() as connection:
+        rows = connection.execute(
+            """
+            SELECT tablename, indexdef FROM pg_indexes
+            WHERE schemaname = current_schema()
+              AND indexname IN ('user_memory_owner_updated', 'chat_scores_user_created_at',
+                                'simulations_user_created_at')
+            """
+        ).fetchall()
+
+    definitions = dict(rows)
+    assert set(definitions) == {"user_memory", "chat_scores", "simulations"}
+    assert "(user_id, updated_at DESC)" in definitions["user_memory"]
+    assert "(user_id, created_at DESC)" in definitions["chat_scores"]
+    assert "(user_id, created_at DESC)" in definitions["simulations"]
+
+
 def _confirmed_memory(user: str, thread: str, topic: str, observation: str):
     chat_store.append_turn(thread, user, 0, "问", "答")
     record = memory_store.create_proposal(user, thread, 1, topic, observation)
