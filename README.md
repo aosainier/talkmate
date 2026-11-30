@@ -284,6 +284,17 @@ Invoke-RestMethod http://127.0.0.1:18000/health
 
 本机已验证 Linux 运行依赖可解析，容器构建与启动验收待 Docker Linux 引擎可用后执行。
 
+#### 后端并发与 Uvicorn worker
+
+镜像保留 `PYTHONDONTWRITEBYTECODE=1`，运行时导入源码不会尝试写入 `.pyc` 文件。默认启动一个 Uvicorn worker。聊天接口是同步的，等待串行 LLM 调用期间会占用一个线程令牌。当前默认每个进程有 40 个线程令牌，由同步接口和同步依赖共享。实际能同时处理的聊天数还受模型限流和数据库连接数影响。 [Starlette 线程池说明](https://starlette.dev/threadpool/)
+
+当前分析追问的材料保存在处理请求的 worker 内存中。下一轮落到其他 worker 时可能丢失这份上下文，使用完整聊天功能时建议保持单 worker。测试多进程启动时，可在镜像名后覆盖启动命令，再按上文验证 `/health`。每个 worker 的 PostgreSQL 连接池上限为 8，两个 worker 合计最多 16 条池连接。 [FastAPI 多 worker 部署说明](https://fastapi.tiangolo.com/deployment/server-workers/)
+
+```powershell
+docker run --rm -p 127.0.0.1:18000:8000 talkmate-backend:local `
+  python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
+```
+
 ### 性能优化（docs/PERF-BACKLOG.md）
 
 - [x] 性能1：查询向量缓存（`embed_query`，lru_cache 256 条）——知识检索与公共案例检索共用一次向量化，同一轮不再重复 embed；
@@ -297,5 +308,6 @@ Invoke-RestMethod http://127.0.0.1:18000/health
 - [x] P2-2：已确认的个人记忆加部分索引，覆盖用户、主题和同主题最新记录的排序。运行 `init_db()` 更新已有数据库。
 - [x] P2-3：为成长轨迹的评分和模拟练习查询新增用户与创建时间的组合索引，个人记忆沿用已有的更新时间索引。运行 `init_db()` 更新已有数据库。
 - [x] P2-4 网页搜索在每个进程中复用 Tavily HTTP 客户端和连接池，进程退出时关闭客户端。
+- [x] P2-5 部署说明补充单 worker 的并发限制、多 worker 启动命令和分析追问的上下文限制。
 
 第二～第五阶段的开发交接说明见 [docs/HANDOFF-PHASE2-5.md](docs/HANDOFF-PHASE2-5.md)。

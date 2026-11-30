@@ -96,8 +96,7 @@
 - [x] 已确认的个人记忆加部分索引。索引条件为 `status = 'confirmed'`，覆盖 `user_id`、`lower(topic)`、`updated_at DESC` 和 `id DESC`，与 `relevant_observations` 的筛选和排序一致。
 - [x] 成长轨迹的评分和模拟练习查询新增 `(user_id, created_at DESC)` 索引，个人记忆沿用 `(user_id, updated_at DESC)` 索引。
 - [x] `web_search.py` 在每个进程中复用一个 `httpx.Client`，首次搜索时创建，进程退出时关闭。
-- Dockerfile：可选移除 `PYTHONDONTWRITEBYTECODE=1`；部署文档注明单进程 uvicorn 的并发上限
-  与加 `--workers` 的方法（LLM 串行链每请求占线程数秒~数十秒）。
+- [x] 保留 `PYTHONDONTWRITEBYTECODE=1`。README 记录单 worker 默认 40 个共享线程令牌、`--workers` 启动方法和分析追问材料的进程限制。
 - transcript 一轮重复构建 2~3 次：节点层构建一次存 State 传递（纯 CPU 小优化）。
 - 分析/复盘的"可行性判断 + 生成"在 sufficient=true 时可合并为一次调用省一个往返。
 - **测试提速**：DB 测试的 schema-per-test 改为会话级共享连接 + 每测试事务回滚，
