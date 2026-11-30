@@ -77,6 +77,10 @@ def test_pending_and_rejected_cases_never_embed_and_approved_text_is_retrieved(
 
     assert public_cases.review_case(approved.id, approve=True, verified_deidentified=True).status == "approved"
     embed.assert_called_once_with([SUMMARY])
+    with cases_db() as connection:
+        assert connection.execute(
+            "SELECT embedding_normalized FROM public_cases WHERE id = %s", (approved.id,),
+        ).fetchone() == (True,)
     assert public_cases.search_public_cases(SUMMARY) == [SUMMARY]
     assert public_cases.search_public_cases("完全不同的主题") == []
     assert public_cases.search_public_cases(rejected.summary) == []

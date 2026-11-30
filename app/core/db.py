@@ -154,6 +154,12 @@ def init_db() -> None:
             """
         )
         connection.execute(
+            "ALTER TABLE knowledge_chunks ADD COLUMN IF NOT EXISTS embedding_normalized BOOLEAN NOT NULL DEFAULT FALSE"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS knowledge_chunks_model_dim ON knowledge_chunks (embed_model, dim)"
+        )
+        connection.execute(
             """
             CREATE TABLE IF NOT EXISTS knowledge_gaps (
                 id BIGSERIAL PRIMARY KEY,
@@ -276,6 +282,12 @@ def init_db() -> None:
                 )
             )
             """
+        )
+        connection.execute(
+            "ALTER TABLE public_cases ADD COLUMN IF NOT EXISTS embedding_normalized BOOLEAN NOT NULL DEFAULT FALSE"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS public_cases_status_dim_model ON public_cases (status, dim, embed_model)"
         )
         # 聊天复盘存档（REQ-03"复盘结果可存档"）；detail 存结构化复盘全文。
         connection.execute(

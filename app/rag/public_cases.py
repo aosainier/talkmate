@@ -8,12 +8,13 @@ from typing import Literal
 from uuid import UUID, uuid4
 
 import psycopg
+from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from app.core.config import get_settings
 from app.core.db import DatabaseNotConfiguredError, get_connection
 from app.rag.embedder import EMBEDDING_DIMENSIONS, EmbeddingError, embed_query, get_embedder
-from app.rag.store import MIN_KNOWLEDGE_SCORE, unit_vector
+from app.rag.store import MIN_KNOWLEDGE_SCORE, candidate_rows, has_candidates, unit_vector
 
 
 CaseStatus = Literal["pending", "approved", "rejected"]
@@ -22,6 +23,12 @@ _DIRECT_IDENTIFIERS = re.compile(
     r"(?:微信号|手机号|身份证号|QQ号)\s*[:：]",
     re.IGNORECASE,
 )
+_CASE_CANDIDATES = sql.SQL("""
+    SELECT p.summary, p.embedding, p.embedding_normalized
+    FROM public_cases p JOIN user_memory m ON m.id = p.memory_id
+    WHERE p.status = 'approved' AND p.dim = %s AND p.embed_model = %s
+      AND p.memory_revision = m.revision AND m.kind = 'learning_case' AND m.status = 'confirmed'
+""")
 
 
 class PublicCaseNotFound(RuntimeError):
@@ -148,7 +155,7 @@ def review_case(case_id: UUID, *, approve: bool, verified_deidentified: bool = F
         reviewed = connection.execute(
             """
             UPDATE public_cases p SET status = %s, reviewed_at = now(),
-                embedding = %s, dim = %s, embed_model = %s
+                embedding = %s, dim = %s, embed_model = %s, embedding_normalized = %s
             FROM user_memory m
             WHERE p.id = %s AND p.status = 'pending' AND p.memory_id = m.id
               AND p.memory_revision = m.revision AND m.kind = 'learning_case' AND m.status = 'confirmed'
@@ -156,7 +163,7 @@ def review_case(case_id: UUID, *, approve: bool, verified_deidentified: bool = F
             """,
             (
                 status, Jsonb(embedding) if embedding else None,
-                EMBEDDING_DIMENSIONS if embedding else None, model, case_id,
+                EMBEDDING_DIMENSIONS if embedding else None, model, embedding is not None, case_id,
             ),
         ).fetchone()
     if reviewed is None:
@@ -179,32 +186,30 @@ def withdraw_case(user_id: str, case_id: UUID) -> None:
 
 
 def search_public_cases(query: str) -> list[str]:
-    """只返回至多两条相关的已批准摘要，供工作流内部参考。"""
-    if not query.strip():
+    """分批匹配已批准摘要，最多保留两条不重复的相关思路。"""
+    query = query.strip()
+    if not query:
         return []
+    params = (EMBEDDING_DIMENSIONS, get_settings().embedding_model)
     with _connection() as connection:
-        rows = connection.execute(
-            """
-            SELECT p.summary, p.embedding
-            FROM public_cases p JOIN user_memory m ON m.id = p.memory_id
-            WHERE p.status = 'approved' AND p.dim = %s AND p.embed_model = %s
-              AND p.memory_revision = m.revision AND m.kind = 'learning_case' AND m.status = 'confirmed'
-            """,
-            (EMBEDDING_DIMENSIONS, get_settings().embedding_model),
-        ).fetchall()
-    if not rows:
-        return []
+        if not has_candidates(connection, _CASE_CANDIDATES, params):
+            return []
     try:
-        query_vector = unit_vector(embed_query(query.strip()))
+        query_vector = unit_vector(embed_query(query))
     except EmbeddingError as exc:
         raise PublicCaseUnavailable("公共案例向量服务暂不可用。") from exc
     if query_vector is None:
         raise PublicCaseUnavailable("公共案例向量的维度或数值无效。")
-    matches = []
-    for summary, embedding in rows:
-        vector = unit_vector(embedding)
-        if vector is not None:
+    best: dict[str, float] = {}
+    with _connection() as connection, candidate_rows(connection, _CASE_CANDIDATES, params) as rows:
+        for summary, embedding, normalized in rows:
+            vector = unit_vector(embedding, already_normalized=normalized)
+            if vector is None:
+                continue
             score = fsum(a * b for a, b in zip(query_vector, vector))
             if score >= MIN_KNOWLEDGE_SCORE:
-                matches.append((-score, summary))
-    return list(dict.fromkeys(summary for _, summary in sorted(matches)))[:2]
+                rank = -score
+                best[summary] = min(best.get(summary, rank), rank)
+                if len(best) > 2:
+                    del best[max(best, key=lambda item: (best[item], item))]
+    return sorted(best, key=lambda item: (best[item], item))

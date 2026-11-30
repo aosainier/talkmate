@@ -4,11 +4,13 @@ from unittest.mock import Mock
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from psycopg.types.json import Jsonb
 
 from app.agent.intent import INTENT_PROBLEM_SOLVING, IntentResult
 from app.core import db
 from app.rag import store
 from app.rag.embedder import DashScopeEmbedder
+from app.rag.loader import LoadedDocument
 
 
 @pytest.fixture
@@ -28,6 +30,37 @@ def _read_chunks(get_connection, doc_id):
             """,
             (doc_id,),
         ).fetchall()
+
+
+def test_normalized_and_legacy_embeddings_rank_together(knowledge_db, monkeypatch):
+    db.init_db()
+    zeroes = [0.0] * 1022
+    model = store.get_settings().embedding_model
+    with knowledge_db() as connection:
+        store.write_document(
+            connection, LoadedDocument("new", "新文档", "", "新片段"),
+            ["新片段"], [[3.0, 4.0, *zeroes]], model,
+        )
+        old_id, = connection.execute(
+            "INSERT INTO knowledge_documents (doc_id, title) VALUES ('old', '旧文档') RETURNING id"
+        ).fetchone()
+        connection.execute(
+            """
+            INSERT INTO knowledge_chunks (document_pk, chunk_index, content, embedding, dim, embed_model)
+            VALUES (%s, 0, '旧片段', %s, 1024, %s)
+            """,
+            (old_id, Jsonb([8.0, 0.0, *zeroes]), model),
+        )
+        normalized, flag = connection.execute(
+            "SELECT embedding, embedding_normalized FROM knowledge_chunks WHERE content = '新片段'"
+        ).fetchone()
+        assert normalized == [0.6, 0.8, *zeroes]
+        assert flag is True
+
+    monkeypatch.setattr(store, "embed_query", lambda _: [1.0, 0.0, *zeroes])
+    hits = store.search_knowledge("测试关键词")
+    assert [hit.doc_id for hit in hits] == ["old", "new"]
+    assert [hit.score for hit in hits] == pytest.approx([1.0, 0.6])
 
 
 def test_ingest_round_trip_and_replaces_existing_chunks(knowledge_db, tmp_path, fake_embedder, monkeypatch):
