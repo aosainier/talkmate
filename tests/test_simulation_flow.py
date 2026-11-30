@@ -641,7 +641,7 @@ def test_finish_persists_review_and_reads_back(make_fake_llm, monkeypatch):
     monkeypatch.setattr(
         chat_api,
         "list_simulations",
-        lambda *_: [
+        lambda *_, **page: [
             StoredSimulation(
                 id=7, thread_id="sim-2", scenario_type="初次认识女生",
                 scenario="聚会", persona="小雅", user_role="自己",

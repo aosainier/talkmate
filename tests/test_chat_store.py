@@ -118,3 +118,55 @@ def test_long_history_keeps_model_context_bounded_and_api_history_complete(chat_
     assert [message.content for message in prompt[1:]] == [
         *(f"历史-{i}" for i in range(72, 101)), "接着聊",
     ]
+
+
+def test_archive_endpoints_page_in_newest_order_and_keep_owner_checks(chat_db):
+    with chat_db() as connection:
+        connection.execute("INSERT INTO users (id) VALUES ('owner')")
+        connection.execute("INSERT INTO chat_sessions (thread_id, user_id, revision) VALUES ('archive', 'owner', 53)")
+        connection.execute(
+            """
+            INSERT INTO chat_reviews (thread_id, user_id, source_revision, mode, summary, detail)
+            SELECT 'archive', 'owner', i, 'standard', '复盘', '{}' FROM generate_series(1, 53) AS i
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO chat_analyses (thread_id, user_id, source_revision, source, conclusion)
+            SELECT 'archive', 'owner', i, 'external_chat', '{}' FROM generate_series(1, 53) AS i
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO chat_scores (thread_id, user_id, source_revision, scope, conclusion)
+            SELECT 'archive', 'owner', i, 'single', '{}' FROM generate_series(1, 53) AS i
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO simulations (thread_id, user_id, source_revision, scenario_type, scenario, persona, mode, status)
+            SELECT 'archive', 'owner', i, '自定义', '练习场景', '角色', 'coach', 'finished'
+            FROM generate_series(1, 53) AS i
+            """
+        )
+
+    owner = {"user_id": "owner"}
+    with TestClient(create_app()) as client:
+        for endpoint in ("reviews", "analyses", "scores", "simulations"):
+            path = f"/api/chat/archive/{endpoint}"
+            first = client.get(path, params=owner)
+            assert first.status_code == 200
+            assert [item["id"] for item in first.json()] == list(range(53, 3, -1))
+
+            second = client.get(path, params={**owner, "offset": 50})
+            assert second.status_code == 200
+            assert [item["id"] for item in second.json()] == [3, 2, 1]
+
+            custom = client.get(path, params={**owner, "limit": 2, "offset": 1})
+            assert custom.status_code == 200
+            assert [item["id"] for item in custom.json()] == [52, 51]
+            assert client.get(path, params={**owner, "offset": 53}).json() == []
+            assert client.get(path, params={"user_id": "other", "offset": 53}).status_code == 404
+
+            for invalid in ({"limit": 0}, {"limit": 101}, {"offset": -1}, {"offset": 2**63}):
+                assert client.get(path, params={**owner, **invalid}).status_code == 422

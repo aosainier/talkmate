@@ -5,9 +5,10 @@ from datetime import datetime
 from typing import Literal
 
 import psycopg
+from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from app.chat import CHAT_CONTEXT_LIMIT
+from app.chat import ARCHIVE_PAGE_SIZE, CHAT_CONTEXT_LIMIT
 from app.core.db import DatabaseNotConfiguredError, get_connection
 
 
@@ -173,30 +174,45 @@ def store_review(
     return StoredReview(*row)
 
 
-def list_reviews(thread_id: str, user_id: str | None) -> list[StoredReview]:
-    """按归属列出会话的全部存档复盘，最新在前。
-
-    会话不存在时返回空列表；存在但归属不符时拒绝访问。
-    """
+def _list_archive_rows(
+    table: str, columns: tuple[str, ...], thread_id: str, user_id: str | None, limit: int, offset: int,
+) -> list[tuple]:
+    """在同一快照校验会话归属并读取一页，页为空时仍能判定归属。"""
+    statement = sql.SQL("""
+        SELECT s.user_id, page.*
+        FROM chat_sessions s
+        LEFT JOIN LATERAL (
+            SELECT {columns}
+            FROM {table} a
+            WHERE a.thread_id = s.thread_id AND s.user_id IS NOT DISTINCT FROM %s
+              AND a.user_id IS NOT DISTINCT FROM s.user_id
+            ORDER BY a.id DESC
+            LIMIT %s OFFSET %s
+        ) page ON TRUE
+        WHERE s.thread_id = %s
+        ORDER BY page.id DESC
+    """).format(
+        columns=sql.SQL(", ").join(sql.Identifier(column) for column in columns),
+        table=sql.Identifier(table),
+    )
     try:
         with get_connection() as connection:
-            owner = connection.execute(
-                "SELECT user_id FROM chat_sessions WHERE thread_id = %s",
-                (thread_id,),
-            ).fetchone()
-            if owner is None:
-                return []
-            if owner[0] != user_id:
-                raise SessionNotFound
-            rows = connection.execute(
-                """
-                SELECT id, thread_id, mode, focused_topic, summary, detail, created_at
-                FROM chat_reviews WHERE thread_id = %s ORDER BY id DESC
-                """,
-                (thread_id,),
-            ).fetchall()
+            rows = connection.execute(statement, (user_id, limit, offset, thread_id)).fetchall()
     except (DatabaseNotConfiguredError, psycopg.Error) as exc:
         raise ChatStorageUnavailable from exc
+    if rows and rows[0][0] != user_id:
+        raise SessionNotFound
+    return [row[1:] for row in rows if row[1] is not None]
+
+
+def list_reviews(
+    thread_id: str, user_id: str | None, *, limit: int = ARCHIVE_PAGE_SIZE, offset: int = 0,
+) -> list[StoredReview]:
+    """按归属分页列出会话的存档复盘，最新在前。"""
+    rows = _list_archive_rows(
+        "chat_reviews", ("id", "thread_id", "mode", "focused_topic", "summary", "detail", "created_at"),
+        thread_id, user_id, limit, offset,
+    )
     return [StoredReview(*row) for row in rows]
 
 
@@ -271,27 +287,14 @@ def store_analysis(
     return StoredAnalysis(*row)
 
 
-def list_analyses(thread_id: str, user_id: str | None) -> list[StoredAnalysis]:
-    """按归属列出会话的全部存档分析，最新在前。归属不符时拒绝访问。"""
-    try:
-        with get_connection() as connection:
-            owner = connection.execute(
-                "SELECT user_id FROM chat_sessions WHERE thread_id = %s",
-                (thread_id,),
-            ).fetchone()
-            if owner is None:
-                return []
-            if owner[0] != user_id:
-                raise SessionNotFound
-            rows = connection.execute(
-                """
-                SELECT id, thread_id, source, limited, conclusion, created_at
-                FROM chat_analyses WHERE thread_id = %s ORDER BY id DESC
-                """,
-                (thread_id,),
-            ).fetchall()
-    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
-        raise ChatStorageUnavailable from exc
+def list_analyses(
+    thread_id: str, user_id: str | None, *, limit: int = ARCHIVE_PAGE_SIZE, offset: int = 0,
+) -> list[StoredAnalysis]:
+    """按归属分页列出会话的存档分析，最新在前。"""
+    rows = _list_archive_rows(
+        "chat_analyses", ("id", "thread_id", "source", "limited", "conclusion", "created_at"),
+        thread_id, user_id, limit, offset,
+    )
     return [StoredAnalysis(*row) for row in rows]
 
 
@@ -364,27 +367,14 @@ def store_score(
     return StoredScore(*row)
 
 
-def list_scores(thread_id: str, user_id: str | None) -> list[StoredScore]:
-    """按归属列出会话的全部存档评分，最新在前。归属不符时拒绝访问。"""
-    try:
-        with get_connection() as connection:
-            owner = connection.execute(
-                "SELECT user_id FROM chat_sessions WHERE thread_id = %s",
-                (thread_id,),
-            ).fetchone()
-            if owner is None:
-                return []
-            if owner[0] != user_id:
-                raise SessionNotFound
-            rows = connection.execute(
-                """
-                SELECT id, thread_id, scope, conclusion, created_at
-                FROM chat_scores WHERE thread_id = %s ORDER BY id DESC
-                """,
-                (thread_id,),
-            ).fetchall()
-    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
-        raise ChatStorageUnavailable from exc
+def list_scores(
+    thread_id: str, user_id: str | None, *, limit: int = ARCHIVE_PAGE_SIZE, offset: int = 0,
+) -> list[StoredScore]:
+    """按归属分页列出会话的存档评分，最新在前。"""
+    rows = _list_archive_rows(
+        "chat_scores", ("id", "thread_id", "scope", "conclusion", "created_at"),
+        thread_id, user_id, limit, offset,
+    )
     return [StoredScore(*row) for row in rows]
 
 
@@ -562,28 +552,18 @@ def finish_simulation(thread_id: str, user_id: str | None, review: dict | None) 
         raise ChatStorageUnavailable from exc
 
 
-def list_simulations(thread_id: str, user_id: str | None) -> list[StoredSimulation]:
-    """按归属列出会话的全部模拟练习，最新在前。归属不符时拒绝访问。"""
-    try:
-        with get_connection() as connection:
-            owner = connection.execute(
-                "SELECT user_id FROM chat_sessions WHERE thread_id = %s",
-                (thread_id,),
-            ).fetchone()
-            if owner is None:
-                return []
-            if owner[0] != user_id:
-                raise SessionNotFound
-            rows = connection.execute(
-                """
-                SELECT id, thread_id, scenario_type, scenario, persona,
-                       user_role, goal, mode, status, review, created_at, finished_at
-                FROM simulations WHERE thread_id = %s ORDER BY id DESC
-                """,
-                (thread_id,),
-            ).fetchall()
-    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
-        raise ChatStorageUnavailable from exc
+def list_simulations(
+    thread_id: str, user_id: str | None, *, limit: int = ARCHIVE_PAGE_SIZE, offset: int = 0,
+) -> list[StoredSimulation]:
+    """按归属分页列出会话的模拟练习及复盘，最新在前。"""
+    rows = _list_archive_rows(
+        "simulations",
+        (
+            "id", "thread_id", "scenario_type", "scenario", "persona", "user_role", "goal",
+            "mode", "status", "review", "created_at", "finished_at",
+        ),
+        thread_id, user_id, limit, offset,
+    )
     return [StoredSimulation(*row) for row in rows]
 
 

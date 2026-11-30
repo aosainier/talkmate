@@ -367,7 +367,7 @@ def test_reviews_listing_requires_ownership(make_fake_llm, monkeypatch):
     make_fake_llm(structured={**_review_intent(), **_review()})
     client = _api_client(monkeypatch)
 
-    def list_reviews(thread_id, user_id):
+    def list_reviews(thread_id, user_id, *, limit, offset):
         if thread_id == "rv-4" and user_id != "owner":
             from app.chat.store import SessionNotFound
 

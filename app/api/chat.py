@@ -16,7 +16,7 @@ from app.agent.graph import get_chat_graph
 from app.core.db import connection_scope
 from app.agent.intent import INTENT_CHAT_ANALYSIS
 from app.agent.memory import extract_observation
-from app.chat import CHAT_CONTEXT_LIMIT
+from app.chat import ARCHIVE_PAGE_SIZE, CHAT_CONTEXT_LIMIT
 from app.chat.store import (
     ChatStorageUnavailable,
     SessionChanged,
@@ -49,6 +49,8 @@ from app.memory.store import (
 router = APIRouter(prefix="/api", tags=["chat"])
 logger = logging.getLogger(__name__)
 _POSTGRES_TEXT = r"^[^\x00]+$"
+ArchiveLimit = Annotated[int, Query(ge=1, le=100, description="每页条数")]
+ArchiveOffset = Annotated[int, Query(ge=0, le=2**63 - 1, description="跳过的记录数")]
 
 # 外部材料只在进程内按会话和归属暂存，超时或超量时清理。
 _ANALYSIS_MATERIAL_TTL_SECONDS = 30 * 60
@@ -435,10 +437,12 @@ class ReviewResponse(BaseModel):
 def reviews(
     thread_id: Annotated[str, Path(min_length=1, max_length=128, pattern=_POSTGRES_TEXT)],
     user_id: Annotated[str | None, Query(min_length=1, max_length=128, pattern=_POSTGRES_TEXT)] = None,
+    limit: ArchiveLimit = ARCHIVE_PAGE_SIZE,
+    offset: ArchiveOffset = 0,
 ) -> list[ReviewResponse]:
-    """按会话与归属列出全部存档复盘，最新在前（REQ-03 存档的读取端）。"""
+    """按会话和归属分页读取存档复盘，最新在前。"""
     with _translate_storage_errors():
-        stored = list_reviews(thread_id, user_id)
+        stored = list_reviews(thread_id, user_id, limit=limit, offset=offset)
     return [
         ReviewResponse(
             id=review.id,
@@ -466,10 +470,12 @@ class AnalysisResponse(BaseModel):
 def analyses(
     thread_id: Annotated[str, Path(min_length=1, max_length=128, pattern=_POSTGRES_TEXT)],
     user_id: Annotated[str | None, Query(min_length=1, max_length=128, pattern=_POSTGRES_TEXT)] = None,
+    limit: ArchiveLimit = ARCHIVE_PAGE_SIZE,
+    offset: ArchiveOffset = 0,
 ) -> list[AnalysisResponse]:
-    """按会话与归属列出全部存档分析，最新在前（REQ-04 结论存档的读取端）。"""
+    """按会话和归属分页读取存档分析，最新在前。"""
     with _translate_storage_errors():
-        stored = list_analyses(thread_id, user_id)
+        stored = list_analyses(thread_id, user_id, limit=limit, offset=offset)
     return [
         AnalysisResponse(
             id=analysis.id,
@@ -496,10 +502,12 @@ class ScoreResponse(BaseModel):
 def scores(
     thread_id: Annotated[str, Path(min_length=1, max_length=128, pattern=_POSTGRES_TEXT)],
     user_id: Annotated[str | None, Query(min_length=1, max_length=128, pattern=_POSTGRES_TEXT)] = None,
+    limit: ArchiveLimit = ARCHIVE_PAGE_SIZE,
+    offset: ArchiveOffset = 0,
 ) -> list[ScoreResponse]:
-    """按会话与归属列出全部存档评分，最新在前（REQ-05 结论存档的读取端）。"""
+    """按会话和归属分页读取存档评分，最新在前。"""
     with _translate_storage_errors():
-        stored = list_scores(thread_id, user_id)
+        stored = list_scores(thread_id, user_id, limit=limit, offset=offset)
     return [
         ScoreResponse(
             id=score.id,
@@ -532,10 +540,12 @@ class SimulationResponse(BaseModel):
 def simulations(
     thread_id: Annotated[str, Path(min_length=1, max_length=128, pattern=_POSTGRES_TEXT)],
     user_id: Annotated[str | None, Query(min_length=1, max_length=128, pattern=_POSTGRES_TEXT)] = None,
+    limit: ArchiveLimit = ARCHIVE_PAGE_SIZE,
+    offset: ArchiveOffset = 0,
 ) -> list[SimulationResponse]:
-    """按会话与归属列出全部模拟练习及复盘，最新在前（REQ-06 的读取端）。"""
+    """按会话和归属分页读取模拟练习及复盘，最新在前。"""
     with _translate_storage_errors():
-        stored = list_simulations(thread_id, user_id)
+        stored = list_simulations(thread_id, user_id, limit=limit, offset=offset)
     return [
         SimulationResponse(
             id=simulation.id,

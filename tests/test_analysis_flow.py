@@ -303,7 +303,7 @@ def test_analysis_archives_conclusion_but_not_history(make_fake_llm, monkeypatch
         )
 
     monkeypatch.setattr(chat_api, "store_analysis", fake_store_analysis)
-    monkeypatch.setattr(chat_api, "list_analyses", lambda *_: [])
+    monkeypatch.setattr(chat_api, "list_analyses", lambda *_, **page: [])
 
     response = client.post(
         "/api/chat",

@@ -402,7 +402,7 @@ def test_score_archives_conclusion_but_not_history(make_fake_llm, monkeypatch):
     monkeypatch.setattr(
         chat_api,
         "list_scores",
-        lambda *_: [
+        lambda *_, **page: [
             StoredScore(
                 id=7, thread_id="sc-1", scope="single",
                 conclusion={**_single_score()[ChatScore].model_dump(), "overall": 3.5},
