@@ -94,11 +94,11 @@ def test_graph_tool_results_match_in_both_modes(
         assert remote[0][2] == {"status": "unavailable", "query": "开场"}
 
 
-def test_mcp_stdio_memory_matches_local_chat_and_keeps_owner_scope(isolated_db, monkeypatch, make_fake_llm):
+def test_mcp_stdio_memory_matches_local_chat_and_keeps_owner_scope(fresh_schema_db, monkeypatch, make_fake_llm):
     for module in (memory_store, chat_store):
-        monkeypatch.setattr(module, "get_connection", isolated_db)
+        monkeypatch.setattr(module, "get_connection", fresh_schema_db)
     db.init_db()
-    with isolated_db() as connection:
+    with fresh_schema_db() as connection:
         schema = connection.execute("SELECT current_schema()").fetchone()[0]
     connection_string = db.get_settings().database_url.get_secret_value()
     monkeypatch.setenv("DATABASE_URL", make_conninfo(connection_string, options=f"-c search_path={schema}"))

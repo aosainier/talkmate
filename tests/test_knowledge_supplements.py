@@ -6,7 +6,6 @@ from unittest.mock import Mock
 import psycopg
 import pytest
 
-from app.core import db
 from app.rag import store, supplements
 from app.rag.loader import LoadedDocument
 from scripts import ingest_knowledge, knowledge_supplements
@@ -20,7 +19,6 @@ BODY = "主持人先复述已达成的共识，再邀请参与者说明仍需澄
 def gap_id(isolated_db, monkeypatch):
     for module in (store, supplements):
         monkeypatch.setattr(module, "get_connection", isolated_db)
-    db.init_db()
     assert store.record_knowledge_gap("如何总结会议", source="web_fallback")
     return store.list_knowledge_gaps(only_open=True)[0].id
 

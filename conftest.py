@@ -4,7 +4,8 @@
 #
 # 共用的假模型在这里定义，测试期间替换真实客户端入口。
 
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
+from functools import partial
 from hashlib import shake_256
 from unittest.mock import Mock
 from uuid import uuid4
@@ -97,9 +98,9 @@ def offline_db_pool(monkeypatch):
     monkeypatch.setattr(db, "_get_pool", _no_pool)
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope="session")
 def local_db_connection():
-    """只连接显式配置的本机 PostgreSQL，模块内复用测试连接（脚手架直连，不经池）。"""
+    """只连接显式配置的本机 PostgreSQL，整个测试会话复用一条直连。"""
     url = db.get_settings().database_url.get_secret_value()
     try:
         options = conninfo_to_dict(url)
@@ -114,32 +115,69 @@ def local_db_connection():
     ):
         pytest.skip("集成测试需要指向本机 PostgreSQL 的 DATABASE_URL。")
 
-    with ExitStack() as stack:
-        try:
-            connection = stack.enter_context(psycopg.connect(url, connect_timeout=3))
-        except psycopg.OperationalError:
-            pytest.skip("无法连接本机 PostgreSQL，跳过集成测试。")
-        connection.autocommit = True
+    try:
+        connection = psycopg.connect(url, connect_timeout=3, autocommit=True)
+    except psycopg.OperationalError:
+        pytest.skip("无法连接本机 PostgreSQL，跳过集成测试。")
+    with connection:
         yield connection
 
 
-@pytest.fixture
-def isolated_db(local_db_connection, monkeypatch):
-    """给每项测试单独的 schema，写入和清理均局限于该 schema。"""
+@contextmanager
+def _temporary_schema(connection):
     schema = sql.Identifier(f"test_talkmate_{uuid4().hex}")
-    local_db_connection.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
+    connection.execute(sql.SQL("CREATE SCHEMA {}").format(schema))
+    try:
+        yield schema
+    finally:
+        connection.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(schema))
 
+
+@contextmanager
+def _schema_connection(connection, schema, *, force_rollback=False):
+    with connection.transaction(force_rollback=force_rollback):
+        connection.execute(sql.SQL("SET LOCAL search_path TO {}").format(schema))
+        yield connection
+
+
+@pytest.fixture(scope="session")
+def shared_db_schema(local_db_connection):
+    """普通集成测试共用一个已初始化、没有业务数据的 schema。"""
+    with _temporary_schema(local_db_connection) as schema:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(db, "get_connection", partial(_schema_connection, local_db_connection, schema))
+            db.init_db()
+        yield schema
+
+
+@pytest.fixture
+def isolated_db(local_db_connection, shared_db_schema, monkeypatch):
+    """每个用例结束时回滚，单次业务事务用保存点隔离失败。"""
     @contextmanager
     def isolated_connection():
         with local_db_connection.transaction():
-            local_db_connection.execute(sql.SQL("SET LOCAL search_path TO {}").format(schema))
             yield local_db_connection
 
     monkeypatch.setattr(db, "get_connection", isolated_connection)
-    try:
+    with _schema_connection(local_db_connection, shared_db_schema, force_rollback=True):
         yield isolated_connection
-    finally:
-        local_db_connection.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(schema))
+
+
+@pytest.fixture
+def fresh_schema_db(local_db_connection, monkeypatch):
+    """迁移、空库初始化和跨进程场景使用独立 schema 与真实提交。"""
+    with _temporary_schema(local_db_connection) as schema:
+        connect = partial(_schema_connection, local_db_connection, schema)
+        monkeypatch.setattr(db, "get_connection", connect)
+        yield connect
+
+
+@pytest.fixture
+def chat_db(isolated_db, monkeypatch):
+    """接通聊天和记忆存储的真实 PostgreSQL 测试事务。"""
+    monkeypatch.setattr("app.chat.store.get_connection", isolated_db)
+    monkeypatch.setattr("app.memory.store.get_connection", isolated_db)
+    return isolated_db
 
 
 class FakeLLM:

@@ -9,7 +9,6 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from app.agent import mcp_client
 from app.agent.intent import INTENT_PROBLEM_SOLVING, IntentResult
 from app.chat import store as chat_store
-from app.core import db
 from app.memory import store as memory_store
 from app.rag import public_cases
 from app.rag.web_search import WebSearchHit
@@ -23,7 +22,6 @@ PRIVATE = "我和同事私下讨论时，提到了一个只有我们知道的细
 def cases_db(isolated_db, monkeypatch):
     for module in (chat_store, memory_store, public_cases):
         monkeypatch.setattr(module, "get_connection", isolated_db)
-    db.init_db()
     return isolated_db
 
 

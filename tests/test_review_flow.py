@@ -20,18 +20,7 @@ from app.agent.memory import CandidateObservation
 from app.agent.review import ChatReview
 from app.chat import store as chat_store
 from app.chat.store import StoredReview
-from app.core import db
-from app.memory import store as memory_store
 from app.memory.store import MemoryRecord
-
-
-@pytest.fixture
-def chat_db(isolated_db, monkeypatch):
-    """与 test_chat_store 相同的隔离库环境：独立 schema + 建表。"""
-    monkeypatch.setattr(chat_store, "get_connection", isolated_db)
-    monkeypatch.setattr(memory_store, "get_connection", isolated_db)
-    db.init_db()
-    return isolated_db
 
 
 def _cfg(thread: str) -> dict:

@@ -13,7 +13,6 @@ from mcp.client.stdio import stdio_client
 from mcp.shared.memory import create_connected_server_and_client_session
 
 from app.chat import store as chat_store
-from app.core import db
 from app.rag.web_search import WebSearchHit
 from mcp_server import server
 
@@ -129,7 +128,6 @@ def test_bound_memory_and_gap_round_trip(isolated_db, monkeypatch):
     for module in (memory, knowledge, chat_store):
         monkeypatch.setattr(module, "get_connection", isolated_db)
     monkeypatch.setattr(server, "save_knowledge_gap", knowledge.record_knowledge_gap)
-    db.init_db()
 
     for user, thread, text, confirm in [
         ("owner", "first", "我的会议观察", True),

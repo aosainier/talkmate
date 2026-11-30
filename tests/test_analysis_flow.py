@@ -25,8 +25,6 @@ from app.agent.analysis import (
 from app.agent.intent import INTENT_CHAT_ANALYSIS, IntentResult
 from app.chat import store as chat_store
 from app.chat.store import StoredAnalysis
-from app.core import db
-from app.memory import store as memory_store
 
 
 def _cfg(thread: str) -> dict:
@@ -498,14 +496,6 @@ def test_pending_material_capacity_evicts_oldest_and_write_purges_expired(monkey
 
 
 # ---------- 存档层（本机 PostgreSQL 独立 schema） ----------
-
-
-@pytest.fixture
-def chat_db(isolated_db, monkeypatch):
-    monkeypatch.setattr(chat_store, "get_connection", isolated_db)
-    monkeypatch.setattr(memory_store, "get_connection", isolated_db)
-    db.init_db()
-    return isolated_db
 
 
 def test_analysis_store_round_trip_and_ownership(chat_db):

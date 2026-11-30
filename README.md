@@ -104,7 +104,7 @@ GROUP BY d.doc_id, c.dim, c.embed_model
 ORDER BY d.doc_id;
 ```
 
-`uv run pytest -rs` 使用假 Embedding。配置了本机 PostgreSQL 时，入库集成测试在独立的临时 schema 中运行，数据库不可达时会提示并跳过。
+`uv run pytest -rs` 使用假 Embedding。配置了本机 PostgreSQL 时，普通集成用例共享一个临时 schema 和连接，并在每个用例后回滚。空库初始化、迁移以及依赖真实提交的用例使用各自的临时 schema。数据库不可达时会提示并跳过。
 
 #### 步骤 11 本地验证
 
@@ -311,5 +311,6 @@ docker run --rm -p 127.0.0.1:18000:8000 talkmate-backend:local `
 - [x] P2-5 部署说明补充单 worker 的并发限制、多 worker 启动命令和分析追问的上下文限制。
 - [x] P2-6 分析、评分和模拟复盘在本轮节点内复用相同的对话文本，各流程沿用原有材料范围。
 - [x] P2-7 材料充分时，分析节点一次调用返回可行性和结构化结论。结论缺失、来源不符或追问后仍需有限分析时补一次生成。聊天复盘按程序检查材料，随后一次生成。
+- [x] P2-8 PostgreSQL 集成测试复用连接和初始化结果，每个普通用例末尾回滚，事务失败在保存点内隔离。
 
 第二～第五阶段的开发交接说明见 [docs/HANDOFF-PHASE2-5.md](docs/HANDOFF-PHASE2-5.md)。

@@ -94,10 +94,18 @@ def test_scope_degrades_to_per_query_when_pool_unavailable(monkeypatch):
     os.getenv("TALKMATE_TEST_LOCAL_POSTGRES") != "1",
     reason="本机 PostgreSQL 连通性测试需设置 TALKMATE_TEST_LOCAL_POSTGRES=1",
 )
-def test_local_postgresql_connection():
-    result = db.check_connection()
-    if result != "OK":
-        pytest.skip(result)
+def test_local_postgresql_connection(local_db_connection):
+    assert local_db_connection.execute("SELECT 1").fetchone() == (1,)
+
+
+@pytest.mark.parametrize("run", ["first", "second"])
+def test_shared_db_rolls_back_each_test(isolated_db, run):
+    """两个独立用例插入同一个主键，确认上一用例的记录已回滚。"""
+    with isolated_db() as connection:
+        row = connection.execute(
+            "INSERT INTO users (id) VALUES ('rollback-fixture-probe') RETURNING id"
+        ).fetchone()
+    assert row == ("rollback-fixture-probe",), run
 
 
 # ---------- 连接池集成（本机 PostgreSQL 独立 schema） ----------

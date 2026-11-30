@@ -31,8 +31,6 @@ from app.agent.simulation import (
 )
 from app.chat import store as chat_store
 from app.chat.store import StoredSimulation
-from app.core import db
-from app.memory import store as memory_store
 
 
 def _cfg(thread: str) -> dict:
@@ -737,14 +735,6 @@ def test_mode_switch_updates_active_config(make_fake_llm, monkeypatch):
 
 
 # ---------- 存档层（本机 PostgreSQL 独立 schema） ----------
-
-
-@pytest.fixture
-def chat_db(isolated_db, monkeypatch):
-    monkeypatch.setattr(chat_store, "get_connection", isolated_db)
-    monkeypatch.setattr(memory_store, "get_connection", isolated_db)
-    db.init_db()
-    return isolated_db
 
 
 def test_simulation_store_lifecycle_and_single_active(chat_db):

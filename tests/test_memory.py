@@ -36,7 +36,6 @@ def test_extraction_failure_leaves_no_candidate(make_fake_llm):
 def memory_db(isolated_db, monkeypatch):
     monkeypatch.setattr(chat_store, "get_connection", isolated_db)
     monkeypatch.setattr(store, "get_connection", isolated_db)
-    db.init_db()
     return isolated_db
 
 
@@ -135,7 +134,11 @@ def test_memory_review_persists_only_confirmed_context(memory_db, make_fake_llm)
         assert correction not in fake.chat_inputs[-1][0].content
 
 
-def test_memory_reviews_reject_concurrent_updates_and_use_the_latest_observation(memory_db):
+def test_memory_reviews_reject_concurrent_updates_and_use_the_latest_observation(fresh_schema_db, monkeypatch):
+    # PostgreSQL 的 now() 固定在事务开始时，这里需要各次审核独立提交。
+    monkeypatch.setattr(chat_store, "get_connection", fresh_schema_db)
+    monkeypatch.setattr(store, "get_connection", fresh_schema_db)
+    db.init_db()
     user_id = "owner"
 
     def new_candidate(observation):

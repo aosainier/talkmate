@@ -15,8 +15,10 @@ from app.rag.loader import LoadedDocument
 
 @pytest.fixture
 def knowledge_db(isolated_db, monkeypatch):
-    """给每项集成测试单独的 schema，业务表和真实种子数据不参与测试。"""
+    """把知识库读写限制在当前测试的回滚事务内。"""
     monkeypatch.setattr(store, "get_connection", isolated_db)
+    # 空库建表和版本迁移由使用 fresh_schema_db 的用例单独覆盖。
+    monkeypatch.setattr(store, "init_db", lambda: None)
     return isolated_db
 
 
@@ -33,7 +35,6 @@ def _read_chunks(get_connection, doc_id):
 
 
 def test_normalized_and_legacy_embeddings_rank_together(knowledge_db, monkeypatch):
-    db.init_db()
     zeroes = [0.0] * 1022
     model = store.get_settings().embedding_model
     with knowledge_db() as connection:
@@ -63,14 +64,15 @@ def test_normalized_and_legacy_embeddings_rank_together(knowledge_db, monkeypatc
     assert [hit.score for hit in hits] == pytest.approx([1.0, 0.6])
 
 
-def test_ingest_round_trip_and_replaces_existing_chunks(knowledge_db, tmp_path, fake_embedder, monkeypatch):
+def test_ingest_round_trip_and_replaces_existing_chunks(fresh_schema_db, tmp_path, fake_embedder, monkeypatch):
+    monkeypatch.setattr(store, "get_connection", fresh_schema_db)
     file = tmp_path / "opening.md"
     file.write_text("---\ntitle: 开场\ncategory: 沟通技巧\n---\n原文。", encoding="utf-8")
     (tmp_path / "blank.txt").write_text("", encoding="utf-8")
 
     assert store.ingest_directory(tmp_path, fake_embedder) == store.IngestReport(1, 1, 1)
     first_vector = fake_embedder.embed_texts(["原文。"])[0]
-    assert _read_chunks(knowledge_db, "opening") == [
+    assert _read_chunks(fresh_schema_db, "opening") == [
         ("开场", "沟通技巧", 0, "原文。", first_vector, 1024, store.get_settings().embedding_model)
     ]
 
@@ -80,10 +82,10 @@ def test_ingest_round_trip_and_replaces_existing_chunks(knowledge_db, tmp_path, 
 
     assert store.ingest_directory(tmp_path, fake_embedder) == store.IngestReport(1, 1, 1)
     updated_vector = fake_embedder.embed_texts(["更新正文。"])[0]
-    assert _read_chunks(knowledge_db, "opening") == [
+    assert _read_chunks(fresh_schema_db, "opening") == [
         ("自然开场", "开场技巧", 0, "更新正文。", updated_vector, 1024, "updated-embedding-model")
     ]
-    with knowledge_db() as connection:
+    with fresh_schema_db() as connection:
         assert connection.execute("SELECT count(*) FROM knowledge_documents").fetchone() == (1,)
         assert connection.execute("SELECT count(*) FROM knowledge_chunks").fetchone() == (1,)
 
@@ -131,7 +133,6 @@ def test_search_reads_actual_postgres_vectors(knowledge_db, tmp_path, fake_embed
 
 
 def test_open_knowledge_gaps_are_written_and_deduplicated(knowledge_db):
-    db.init_db()
     assert store.list_knowledge_gaps() == []
 
     assert store.record_knowledge_gap("会议  字幕", source="web_fallback")
@@ -146,7 +147,6 @@ def test_open_knowledge_gaps_are_written_and_deduplicated(knowledge_db):
 
 
 def test_tool_loop_writes_a_gap_to_postgres(knowledge_db, make_graph, monkeypatch, fake_web_search):
-    db.init_db()
     monkeypatch.setattr("app.agent.tools.record_knowledge_gap", store.record_knowledge_gap)
     topic = "远程会议字幕分工"
     graph, _ = make_graph(
@@ -201,9 +201,9 @@ def test_ingest_rejects_wrong_dimensions_before_writing(tmp_path, monkeypatch):
     connect.assert_not_called()
 
 
-def test_init_db_rebuilds_legacy_table_and_removes_backup(knowledge_db):
+def test_init_db_rebuilds_legacy_table_and_removes_backup(fresh_schema_db):
     """二阶段验收决策：step8 旧结构重建为新表，备份表直接清理（数据可由种子重灌）。"""
-    with knowledge_db() as connection:
+    with fresh_schema_db() as connection:
         connection.execute(
             """
             CREATE TABLE knowledge_chunks (
@@ -220,7 +220,7 @@ def test_init_db_rebuilds_legacy_table_and_removes_backup(knowledge_db):
     db.init_db()
     db.init_db()
 
-    with knowledge_db() as connection:
+    with fresh_schema_db() as connection:
         assert connection.execute(
             "SELECT to_regclass('knowledge_chunks_step8')"
         ).fetchone()[0] is None

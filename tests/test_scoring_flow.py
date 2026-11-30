@@ -23,8 +23,6 @@ from app.agent.intent import INTENT_CHAT_ANALYSIS, IntentResult
 from app.agent.scoring import ChatScore, DimensionScore
 from app.chat import store as chat_store
 from app.chat.store import StoredScore
-from app.core import db
-from app.memory import store as memory_store
 
 
 def _cfg(thread: str) -> dict:
@@ -544,14 +542,6 @@ def test_long_term_refusal_via_api_without_records(make_fake_llm, monkeypatch):
 
 
 # ---------- 存档层（本机 PostgreSQL 独立 schema） ----------
-
-
-@pytest.fixture
-def chat_db(isolated_db, monkeypatch):
-    monkeypatch.setattr(chat_store, "get_connection", isolated_db)
-    monkeypatch.setattr(memory_store, "get_connection", isolated_db)
-    db.init_db()
-    return isolated_db
 
 
 def test_score_store_round_trip_and_ownership(chat_db):

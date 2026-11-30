@@ -2,20 +2,11 @@
 
 import pytest
 from fastapi.testclient import TestClient
+from psycopg import sql
 
 from app.agent.graph import build_graph
 from app.chat import store
-from app.core import db
 from app.main import create_app
-from app.memory import store as memory_store
-
-
-@pytest.fixture
-def chat_db(isolated_db, monkeypatch):
-    monkeypatch.setattr(store, "get_connection", isolated_db)
-    monkeypatch.setattr(memory_store, "get_connection", isolated_db)
-    db.init_db()
-    return isolated_db
 
 
 def test_store_rejects_wrong_owner_and_anonymous_takeover(chat_db):
@@ -149,22 +140,37 @@ def test_archive_endpoints_page_in_newest_order_and_keep_owner_checks(chat_db):
             FROM generate_series(1, 53) AS i
             """
         )
+        tables = {
+            "reviews": "chat_reviews",
+            "analyses": "chat_analyses",
+            "scores": "chat_scores",
+            "simulations": "simulations",
+        }
+        expected_ids = {}
+        for endpoint, table in tables.items():
+            rows = connection.execute(
+                sql.SQL("SELECT id FROM {} WHERE thread_id = 'archive' ORDER BY id DESC").format(
+                    sql.Identifier(table)
+                )
+            ).fetchall()
+            expected_ids[endpoint] = [row[0] for row in rows]
 
     owner = {"user_id": "owner"}
     with TestClient(create_app()) as client:
-        for endpoint in ("reviews", "analyses", "scores", "simulations"):
+        for endpoint, ids in expected_ids.items():
+            assert len(ids) == 53
             path = f"/api/chat/archive/{endpoint}"
             first = client.get(path, params=owner)
             assert first.status_code == 200
-            assert [item["id"] for item in first.json()] == list(range(53, 3, -1))
+            assert [item["id"] for item in first.json()] == ids[:50]
 
             second = client.get(path, params={**owner, "offset": 50})
             assert second.status_code == 200
-            assert [item["id"] for item in second.json()] == [3, 2, 1]
+            assert [item["id"] for item in second.json()] == ids[50:]
 
             custom = client.get(path, params={**owner, "limit": 2, "offset": 1})
             assert custom.status_code == 200
-            assert [item["id"] for item in custom.json()] == [52, 51]
+            assert [item["id"] for item in custom.json()] == ids[1:3]
             assert client.get(path, params={**owner, "offset": 53}).json() == []
             assert client.get(path, params={"user_id": "other", "offset": 53}).status_code == 404
 

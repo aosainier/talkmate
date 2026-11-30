@@ -19,7 +19,6 @@ from langchain_core.messages import HumanMessage
 from app.agent.analysis import AnalysisTurn
 from app.agent.intent import INTENT_CHAT_ANALYSIS, IntentResult
 from app.chat import store as chat_store
-from app.core import db
 from app.main import app
 from app.memory import store as memory_store
 
@@ -150,14 +149,6 @@ def _api_client(monkeypatch):
 
 
 # ---------- 存档层（本机 PostgreSQL 独立 schema） ----------
-
-
-@pytest.fixture
-def chat_db(isolated_db, monkeypatch):
-    monkeypatch.setattr(chat_store, "get_connection", isolated_db)
-    monkeypatch.setattr(memory_store, "get_connection", isolated_db)
-    db.init_db()
-    return isolated_db
 
 
 def test_growth_timeline_indexes_cover_user_and_recency(chat_db):
