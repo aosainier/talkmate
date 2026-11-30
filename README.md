@@ -296,5 +296,6 @@ Invoke-RestMethod http://127.0.0.1:18000/health
 - [x] P2-1：`GET /api/chat/{thread_id}/{reviews|analyses|scores|simulations}` 支持 `limit` 和 `offset`。默认最新 50 条，`limit` 可设为 1～100，`offset` 默认 0。第二页可传 `?limit=50&offset=50`，返回体为 JSON 数组。
 - [x] P2-2：已确认的个人记忆加部分索引，覆盖用户、主题和同主题最新记录的排序。运行 `init_db()` 更新已有数据库。
 - [x] P2-3：为成长轨迹的评分和模拟练习查询新增用户与创建时间的组合索引，个人记忆沿用已有的更新时间索引。运行 `init_db()` 更新已有数据库。
+- [x] P2-4 网页搜索在每个进程中复用 Tavily HTTP 客户端和连接池，进程退出时关闭客户端。
 
 第二～第五阶段的开发交接说明见 [docs/HANDOFF-PHASE2-5.md](docs/HANDOFF-PHASE2-5.md)。

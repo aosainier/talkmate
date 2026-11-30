@@ -1,7 +1,10 @@
 """通过 Tavily 搜索公开资料，并过滤掉不可引用或相关度过低的结果。"""
 
 import logging
+from atexit import register
 from dataclasses import dataclass
+from http.cookiejar import CookieJar, DefaultCookiePolicy
+from threading import Lock
 from urllib.parse import urlsplit
 
 import httpx
@@ -13,6 +16,8 @@ logger = logging.getLogger(__name__)
 _TAVILY_ENDPOINT = "https://api.tavily.com/search"
 _MIN_WEB_SCORE = 0.50
 _MAX_RESULTS = 5
+_client: httpx.Client | None = None
+_client_lock = Lock()
 
 
 @dataclass(frozen=True)
@@ -26,6 +31,28 @@ class WebSearchHit:
 
 class WebSearchUnavailable(RuntimeError):
     """搜索服务未配置、调用失败或响应不可用。"""
+
+
+def _get_client() -> httpx.Client:
+    global _client
+    with _client_lock:
+        if _client is None:
+            # 复用连接时仍保持各次搜索独立，丢弃服务端返回的 Cookie。
+            _client = httpx.Client(
+                timeout=8.0,
+                trust_env=False,
+                cookies=CookieJar(policy=DefaultCookiePolicy(allowed_domains=())),
+            )
+        return _client
+
+
+@register
+def _close_client() -> None:
+    global _client
+    with _client_lock:
+        if _client is not None:
+            _client.close()
+            _client = None
 
 
 def search_web(
@@ -42,21 +69,20 @@ def search_web(
         if not api_key:
             raise WebSearchUnavailable("请配置 TAVILY_API_KEY。")
         limit = min(max_results, _MAX_RESULTS)
-        with httpx.Client(timeout=8.0, trust_env=False) as client:
-            response = client.post(
-                _TAVILY_ENDPOINT,
-                headers={"Authorization": f"Bearer {api_key}"},
-                json={
-                    "query": query,
-                    "max_results": limit,
-                    "search_depth": "basic",
-                    "include_answer": False,
-                    "include_raw_content": False,
-                    "safe_search": True,
-                },
-            )
-            response.raise_for_status()
-            payload = response.json()
+        response = _get_client().post(
+            _TAVILY_ENDPOINT,
+            headers={"Authorization": f"Bearer {api_key}"},
+            json={
+                "query": query,
+                "max_results": limit,
+                "search_depth": "basic",
+                "include_answer": False,
+                "include_raw_content": False,
+                "safe_search": True,
+            },
+        )
+        response.raise_for_status()
+        payload = response.json()
         results = payload.get("results") if isinstance(payload, dict) else None
         if not isinstance(results, list):
             raise WebSearchUnavailable("Tavily 响应缺少结果列表。")
