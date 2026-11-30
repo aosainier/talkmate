@@ -22,7 +22,7 @@ uv run pytest
 
 # 4. 配好 .env 中的 DATABASE_URL 后，初始化数据库并启动服务
 uv run python -c "from app.core.db import init_db; init_db()"
-uv run uvicorn app.main:app --reload
+uv run uvicorn app.main:app --reload --no-access-log
 ```
 
 启动后访问 http://127.0.0.1:8000/docs 查看自动生成的接口文档。
@@ -261,7 +261,7 @@ uv run python -c "from app.core.db import init_db; init_db()"
 - [x] 步骤 28：后端 Docker 打包文件
 - [x] 步骤 29：Docker Compose 联动 PostgreSQL
 - [x] 步骤 30：容器化前端对接
-- [ ] 步骤 31：日志与异常完善
+- [x] 步骤 31：日志与异常完善
 - [ ] 步骤 32：接口与端到端测试
 - [ ] 步骤 33：安全检查
 
@@ -329,8 +329,12 @@ docker compose -f docker-compose.yml -f docker-compose.frontend.yml ps
 
 ```powershell
 docker run --rm -p 127.0.0.1:18000:8000 talkmate-backend:local `
-  python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2
+  python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 2 --no-access-log
 ```
+
+#### 步骤 31 查看请求日志与接口错误码
+
+TalkMate 应用日志以单行 JSON 输出，通过 `X-Request-ID` 关联请求耗时、模型调用和供应商返回的 token 用量。接口响应格式和错误排查方式见 [API 错误码与日志](docs/API-ERRORS.md)。
 
 ### 性能优化（docs/PERF-BACKLOG.md）
 

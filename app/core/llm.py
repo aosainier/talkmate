@@ -12,15 +12,90 @@ DeepSeek 和 OpenAI 都提供 OpenAI 兼容接口，只需不同的 base_url + m
 不需要为每家供应商写适配代码。这也是第一版坚持"单模型 + 兼容接口"的原因。
 """
 
+import logging
 from functools import lru_cache
+from threading import Lock
+from time import perf_counter
+from uuid import UUID
 
 import httpx
+from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, LLMResult
 from langchain_openai import ChatOpenAI
 
 from app.core.config import get_settings
+from app.core.observability import request_id_context
 
 # .env.example 里的占位符片段，用于识别"忘了填真实 key"
 _PLACEHOLDER_MARK = "在这里填入"
+logger = logging.getLogger(__name__)
+
+
+def _token_counts(result: LLMResult | None) -> dict[str, int | None]:
+    if result is not None:
+        usage = (result.llm_output or {}).get("token_usage")
+        if isinstance(usage, dict) and usage:
+            return {
+                "input_tokens": usage.get("prompt_tokens"),
+                "output_tokens": usage.get("completion_tokens"),
+                "total_tokens": usage.get("total_tokens"),
+            }
+        for generations in result.generations:
+            for generation in generations:
+                if isinstance(generation, ChatGeneration) and isinstance(generation.message, AIMessage):
+                    metadata = generation.message.usage_metadata
+                    if metadata:
+                        return {
+                            "input_tokens": metadata.get("input_tokens"),
+                            "output_tokens": metadata.get("output_tokens"),
+                            "total_tokens": metadata.get("total_tokens"),
+                        }
+    return {"input_tokens": None, "output_tokens": None, "total_tokens": None}
+
+
+class _LLMLoggingCallback(BaseCallbackHandler):
+    """在模型层计时，覆盖普通聊天、工具调用和结构化输出。"""
+
+    run_inline = True
+
+    def __init__(self, provider: str, model: str) -> None:
+        self.provider = provider
+        self.model = model
+        self._lock = Lock()
+        self._active: dict[UUID, tuple[float, str | None]] = {}
+
+    def on_chat_model_start(self, serialized, messages, *, run_id: UUID, **kwargs) -> None:
+        with self._lock:
+            self._active[run_id] = (perf_counter(), request_id_context.get())
+
+    def on_llm_end(self, response: LLMResult, *, run_id: UUID, **kwargs) -> None:
+        self._record_call(run_id, result=response)
+
+    def on_llm_error(self, error: BaseException, *, run_id: UUID, **kwargs) -> None:
+        self._record_call(run_id, error=error)
+
+    def _record_call(
+        self, run_id: UUID, *, result: LLMResult | None = None, error: BaseException | None = None
+    ) -> None:
+        with self._lock:
+            call = self._active.pop(run_id, None)
+        if call is None:
+            return
+        started, request_id = call
+        logger.log(
+            logging.WARNING if error is not None else logging.INFO,
+            "llm_call",
+            extra={
+                "request_id": request_id,
+                "provider": self.provider,
+                "model": self.model,
+                "duration_ms": round((perf_counter() - started) * 1000, 2),
+                "outcome": "error" if error is not None else "ok",
+                "error_type": type(error).__name__ if error is not None else None,
+                **_token_counts(result),
+            },
+        )
 
 
 @lru_cache
@@ -50,6 +125,7 @@ def get_llm() -> ChatOpenAI:
         "base_url": settings.active_base_url,
         "temperature": settings.llm_temperature,
         "max_retries": 2,  # 网络抖动时自动重试 2 次，提高 Demo 稳定性
+        "callbacks": [_LLMLoggingCallback(settings.llm_provider, settings.active_model)],
     }
 
     if settings.llm_use_system_proxy:

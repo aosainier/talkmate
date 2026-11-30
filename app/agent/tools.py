@@ -81,7 +81,7 @@ def query_communication_knowledge(topic: str) -> tuple[str, dict[str, str | list
     try:
         hits = _search_relevant_knowledge(cleaned)
     except KnowledgeSearchError as exc:
-        logger.warning("沟通知识检索失败：%s", exc)
+        logger.warning("沟通知识检索失败", extra={"error_type": type(exc).__name__})
         return "沟通知识库暂不可用。", {"status": "unavailable", "query": cleaned}
 
     artifact: dict[str, str | list[str]] = {"status": "hit"} if hits else {"status": "miss", "query": cleaned}
@@ -135,7 +135,7 @@ def search_web_resources(query: str, runtime: ToolRuntime) -> tuple[str, dict[st
             try:
                 _record_verified_gap(query)
             except KnowledgeGapStoreError as exc:
-                logger.warning("知识缺口记录失败：%s", exc)
+                logger.warning("知识缺口记录失败", extra={"error_type": type(exc).__name__})
         return "公开搜索暂无可引用的相关结果。", {"status": "miss"}
 
     content = "\n\n".join(f"标题：{hit.title}\n来源：{hit.url}\n摘要：{hit.summary}" for hit in hits)

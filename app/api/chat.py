@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from app.agent import mcp_client
 from app.agent.graph import get_chat_graph
 from app.core.db import connection_scope
+from app.core.observability import exception_metadata
 from app.agent.intent import INTENT_CHAT_ANALYSIS
 from app.agent.memory import extract_observation
 from app.chat import ARCHIVE_PAGE_SIZE, CHAT_CONTEXT_LIMIT
@@ -219,9 +220,8 @@ def chat(req: ChatRequest) -> ChatResponse:
             raise RuntimeError("图未生成可见的助手回复")
         reply = _as_text(last.content)
     except Exception as exc:
-        # 统一异常出口：模型/网络错误转 502，内部细节不暴露给客户端；
-        # 但服务端必须留痕（logger.exception 打印完整堆栈）以便排查。
-        logger.exception("聊天生成失败（thread_id=%s）", req.thread_id)
+        # 返回固定的 502 文案，日志记录异常类型和发生位置。
+        logger.error("聊天生成失败", extra=exception_metadata(exc))
         if pending_material is not None:
             _save_analysis_material(material_key, pending_material)
         raise HTTPException(
@@ -296,12 +296,7 @@ def _persist_simulation_event(req: ChatRequest, revision: int, event: dict) -> d
             finish_simulation(req.thread_id, req.user_id, event.get("review"))
             return event
     except Exception as exc:
-        logger.warning(
-            "模拟练习状态更新失败（thread_id=%s, event=%s, error=%s）。",
-            req.thread_id,
-            event.get("event"),
-            type(exc).__name__,
-        )
+        logger.warning("模拟练习状态更新失败", extra=exception_metadata(exc))
     return event
 
 
@@ -319,10 +314,8 @@ def _archive_analysis(req: ChatRequest, revision: int, analysis: dict) -> dict:
     except Exception as exc:
         cause = exc.__cause__ or exc
         logger.warning(
-            "分析存档失败（thread_id=%s, error=%s, sqlstate=%s）。",
-            req.thread_id,
-            type(cause).__name__,
-            getattr(cause, "sqlstate", None),
+            "分析存档失败",
+            extra={**exception_metadata(cause), "sqlstate": getattr(cause, "sqlstate", None)},
         )
         return analysis
 
@@ -343,10 +336,8 @@ def _archive_score(req: ChatRequest, revision: int, score: dict) -> dict:
     except Exception as exc:
         cause = exc.__cause__ or exc
         logger.warning(
-            "评分存档失败（thread_id=%s, error=%s, sqlstate=%s）。",
-            req.thread_id,
-            type(cause).__name__,
-            getattr(cause, "sqlstate", None),
+            "评分存档失败",
+            extra={**exception_metadata(cause), "sqlstate": getattr(cause, "sqlstate", None)},
         )
         return score
 
@@ -361,10 +352,8 @@ def _archive_review(req: ChatRequest, revision: int, review: dict) -> dict:
     except Exception as exc:
         cause = exc.__cause__ or exc
         logger.warning(
-            "复盘存档失败（thread_id=%s, error=%s, sqlstate=%s）。",
-            req.thread_id,
-            type(cause).__name__,
-            getattr(cause, "sqlstate", None),
+            "复盘存档失败",
+            extra={**exception_metadata(cause), "sqlstate": getattr(cause, "sqlstate", None)},
         )
         return review
 
@@ -405,7 +394,7 @@ def _auto_extract_memory(
             "revision": existing.revision,
         }
     except (MemoryStorageUnavailable, MemoryConflict, MemoryNotFound) as exc:
-        logger.warning("自动提取候选观察失败：%s", exc)
+        logger.warning("自动提取候选观察失败", extra=exception_metadata(exc))
         return None
 
 

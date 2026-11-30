@@ -9,10 +9,19 @@
 不会碰你 .env 里的真实 key（环境变量优先级高于 .env 文件）。
 """
 
+import json
+import logging
+from types import SimpleNamespace
+
+import httpx
 import pytest
+from fastapi.testclient import TestClient
+from pydantic import BaseModel
 
 from app.core import llm as llm_module
 from app.core.config import get_settings
+from app.core.observability import JsonLogFormatter
+from app.main import create_app
 
 
 @pytest.fixture(autouse=True)
@@ -50,3 +59,73 @@ def test_valid_key_creates_client(monkeypatch):
     assert client.model_name == get_settings().active_model
     # 同一进程内第二次获取应复用同一个实例（lru_cache 生效）
     assert llm_module.get_llm() is client
+
+
+class Decision(BaseModel):
+    accepted: bool
+
+
+@pytest.mark.parametrize("mode", ["plain", "structured", "tool", "error", "no_usage"])
+def test_model_call_logs_usage_and_request_id_offline(monkeypatch, caplog, mode):
+    _use_config(monkeypatch, "sk-observability-example")
+    monkeypatch.setenv("LLM_USE_SYSTEM_PROXY", "false")
+    monkeypatch.setenv("DEEPSEEK_BASE_URL", "https://provider.invalid/v1")
+    caplog.set_level(logging.INFO, logger="app.core.llm")
+
+    def respond(request):
+        assert request.url.host == "provider.invalid"
+        if mode == "error":
+            return httpx.Response(401, json={"error": {"message": "private-provider-error"}})
+        message = {"role": "assistant", "content": '{"accepted": true}'}
+        if mode == "tool":
+            message["content"] = None
+            message["tool_calls"] = [{
+                "id": "call-test", "type": "function",
+                "function": {"name": "Decision", "arguments": '{"accepted": true}'},
+            }]
+        completion = {
+            "id": "chatcmpl-test", "object": "chat.completion", "created": 1,
+            "model": "test-model", "choices": [{"index": 0, "message": message, "finish_reason": "stop"}],
+        }
+        if mode != "no_usage":
+            completion["usage"] = {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}
+        return httpx.Response(200, json=completion)
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as transport:
+        monkeypatch.setattr(llm_module, "httpx", SimpleNamespace(Client=lambda **kwargs: transport))
+        app = create_app()
+
+        @app.get("/probe-model")
+        def probe_model():
+            model = llm_module.get_llm()
+            prompt = "private-model-prompt"
+            if mode == "structured":
+                return {"accepted": model.with_structured_output(Decision).invoke(prompt).accepted}
+            if mode == "tool":
+                message = model.bind_tools([Decision]).invoke(prompt)
+                return message.tool_calls[0]["args"]
+            model.invoke(prompt)
+            return {"accepted": True}
+
+        with TestClient(app) as client:
+            response = client.get("/probe-model")
+
+    records = [record for record in caplog.records if record.getMessage() == "llm_call"]
+    assert len(records) == 1
+    line = JsonLogFormatter().format(records[0])
+    data = json.loads(line)
+    assert data["request_id"] == response.headers["X-Request-ID"]
+    assert data["provider"] == "deepseek" and data["model"] == get_settings().active_model
+    assert data["duration_ms"] >= 0
+    tokens = data["input_tokens"], data["output_tokens"], data["total_tokens"]
+    assert tokens == ((None, None, None) if mode in {"no_usage", "error"} else (7, 3, 10))
+    if mode == "error":
+        assert response.status_code == 500
+        assert data["outcome"] == "error"
+        assert data["error_type"].endswith("AuthenticationError")
+    else:
+        assert response.json() == {"accepted": True}
+        assert data["outcome"] == "ok"
+    assert all(text not in line for text in (
+        "private-model-prompt", "private-provider-error", "sk-observability-example",
+    ))
