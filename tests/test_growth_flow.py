@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import HumanMessage
 
-from app.agent.analysis import AnalysisFeasibility
+from app.agent.analysis import AnalysisTurn
 from app.agent.intent import INTENT_CHAT_ANALYSIS, IntentResult
 from app.chat import store as chat_store
 from app.core import db
@@ -38,7 +38,7 @@ def _analysis_intent() -> dict:
 
 def _trajectory_feasible() -> dict:
     return {
-        AnalysisFeasibility: AnalysisFeasibility(
+        AnalysisTurn: AnalysisTurn(
             subject="talkmate_session", request="trajectory", sufficient=True
         )
     }

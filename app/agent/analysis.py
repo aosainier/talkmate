@@ -2,7 +2,7 @@
 
 业务目的：
 - 支持两种分析来源：用户与 TalkMate 的会话记录、用户粘贴的外部聊天记录；
-- 可行性判断（AnalysisFeasibility）同时承担 REQ-05 的入口分流：
+- 一次结构化调用返回可行性判断及材料充分时的分析，同时承担 REQ-05 的入口分流：
   request=scoring 的评分请求由节点转入 scoring 模块处理；
 - 从六个维度分析：表达清晰度、话题延续能力、情绪理解与回应、
   双向交流能力、沟通分寸、尊重与边界意识；
@@ -72,6 +72,12 @@ class ChatAnalysis(BaseModel):
     focused_topic: str | None = None
 
 
+class AnalysisTurn(AnalysisFeasibility):
+    """同一次调用返回可行性判断，以及材料充分时的结构化分析。"""
+
+    analysis: ChatAnalysis | None = None
+
+
 _FEASIBILITY_PROMPT = """你是 TalkMate 的分析预处理模块。先判断用户要的是"分析""评分"还是"查看成长轨迹"，再判断材料充分性。
 请求类型（request 字段）：
 -1. 用户想查看自己的成长轨迹/长期记录/一段时间以来的进步或变化（跨会话的历史汇总，
@@ -99,8 +105,7 @@ _FEASIBILITY_PROMPT = """你是 TalkMate 的分析预处理模块。先判断用
    一次问齐关键点的追问（如"这段对话里你是哪一位？和对方是什么关系、大概在聊什么？"）；
 3. 无法判断来源时：有历史消息就选 talkmate_session，否则选 external_chat。"""
 
-_ANALYSIS_PROMPT = """你是 TalkMate 沟通教练的分析模块。基于对话材料做沟通表现分析。
-硬性规则：
+_ANALYSIS_RULES = """硬性规则：
 1. 从六个维度中挑选材料里有依据的分析：表达清晰度、话题延续能力、情绪理解与回应、
    双向交流能力、沟通分寸、尊重与边界意识；没有依据的维度直接省略，不要凑数；
 2. 每条 finding 的 evidence 必须是对话中的客观行为或简短原话引用，observation 是基于该依据的分析；
@@ -111,6 +116,16 @@ _ANALYSIS_PROMPT = """你是 TalkMate 沟通教练的分析模块。基于对话
 6. limited=true（有限分析）时，在 limitations 列出本次分析无法覆盖的方面；
 7. focused_topic 仅当用户指定了聚焦的具体问题时填写。
 语气温和自然，不批评指责，不评价人格与个人价值。"""
+
+_ANALYSIS_PROMPT = f"你是 TalkMate 沟通教练的分析模块。基于对话材料做沟通表现分析。\n{_ANALYSIS_RULES}"
+
+_ANALYSIS_TURN_PROMPT = f"""{_FEASIBILITY_PROMPT}
+
+只有 request=analysis 且 sufficient=true 时，在同一份输出的 analysis 字段填写完整分析。
+analysis.subject 与顶层 subject 一致，analysis.limited 填 false。
+材料不足、评分或成长轨迹请求的 analysis 字段填 null，只填写前面的判断字段。
+生成分析时遵守以下要求：
+{_ANALYSIS_RULES}"""
 
 _DEGRADED_PROMPT = """用户请求沟通表现分析，但结构化分析暂时不可用。
 请基于对话材料写一段简短分析：概括用户表达上的两三个具体特点（引用原话），
@@ -128,11 +143,14 @@ def build_chat_transcript(messages: list, *, limit: int | None = None) -> str:
     )
 
 
-def plan_chat_analysis(transcript: str) -> AnalysisFeasibility:
-    """判断来源与材料充分性。调用失败时抛出异常，由节点走降级路径。"""
-    result = get_llm().with_structured_output(AnalysisFeasibility).invoke(
+def plan_chat_analysis(transcript: str, *, has_assistant_history: bool) -> AnalysisTurn:
+    """在一次结构化调用中判断材料与请求，并在充分时生成分析。"""
+    prompt = _ANALYSIS_TURN_PROMPT
+    if not has_assistant_history:
+        prompt += "\n程序已确认本次会话没有助手历史。分析请求的来源只能是 external_chat。"
+    result = get_llm().with_structured_output(AnalysisTurn).invoke(
         [
-            SystemMessage(content=_FEASIBILITY_PROMPT),
+            SystemMessage(content=prompt),
             HumanMessage(content=f"对话材料：\n{transcript}"),
         ]
     )
@@ -152,7 +170,7 @@ def has_clarification_marker(messages: list) -> bool:
 def generate_chat_analysis(
     feasibility: AnalysisFeasibility, transcript: str, *, limited: bool
 ) -> ChatAnalysis:
-    """生成结构化分析并施加程序规则。"""
+    """按程序确定的来源和材料充分性补生成一份结构化分析。"""
     limited_note = (
         "本次为有限分析：用户未补充背景，只能基于现有材料，"
         "请在 limitations 中列出无法覆盖的方面。"
@@ -172,7 +190,7 @@ def generate_chat_analysis(
     )
     if result is None:
         raise ValueError("分析生成返回为空")
-    return _apply_program_rules(result, limited=limited)
+    return result
 
 
 def degraded_analysis(transcript: str) -> str:
@@ -190,7 +208,7 @@ def degraded_analysis(transcript: str) -> str:
     return text.strip() or "分析暂时没有生成成功。"
 
 
-def _apply_program_rules(analysis: ChatAnalysis, *, limited: bool) -> ChatAnalysis:
+def apply_analysis_rules(analysis: ChatAnalysis, *, limited: bool) -> ChatAnalysis:
     """程序强制 REQ-04 规则，不依赖模型自觉（约束 #6）。"""
     findings, seen = [], set()
     for finding in analysis.findings:

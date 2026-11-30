@@ -17,7 +17,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from app.agent import nodes
 from app.agent.analysis import (
-    AnalysisFeasibility,
+    AnalysisTurn,
     ChatAnalysis,
     CLARIFICATION_MARKER,
     DimensionFinding,
@@ -47,7 +47,7 @@ def _feasible(subject="external_chat", sufficient=True, **overrides) -> dict:
         missing_background=[], clarification_question=None,
     )
     base.update(overrides)
-    return {AnalysisFeasibility: AnalysisFeasibility(**base)}
+    return {AnalysisTurn: AnalysisTurn(**base)}
 
 
 def _analysis(**overrides) -> dict:
@@ -70,7 +70,7 @@ def _analysis(**overrides) -> dict:
         limitations=[],
     )
     base.update(overrides)
-    return {ChatAnalysis: ChatAnalysis(**base)}
+    return ChatAnalysis(**base)
 
 
 # ---------- 节点级行为 ----------
@@ -82,8 +82,7 @@ def test_external_sufficient_renders_full_analysis(make_graph, monkeypatch):
     graph, fake = make_graph(
         structured={
             **_analysis_intent(),
-            **_feasible(),
-            **_analysis(),
+            **_feasible(analysis=_analysis()),
         }
     )
 
@@ -99,23 +98,20 @@ def test_external_sufficient_renders_full_analysis(make_graph, monkeypatch):
     # 客观与主观分离
     assert "【主观推测·仅供参考】" in reply and "对方可能当时在忙" in reply
     assert "不代表对方的真实想法" in reply
-    # 结构化结论进入 State；两次结构化调用（可行性 + 生成），无普通生成
+    # 可行性和生成合并为一次结构化调用，首轮意图另算。
     assert result["analysis"]["subject"] == "external_chat"
-    assert fake.structured_calls.get(AnalysisFeasibility, 0) == 1
-    assert fake.structured_calls.get(ChatAnalysis, 0) == 1
+    assert fake.structured_calls == {IntentResult: 1, AnalysisTurn: 1}
     assert fake.chat_inputs == []
     build_transcript.assert_called_once()
-    material = fake.structured_inputs[AnalysisFeasibility][0][-1].content
+    material = fake.structured_inputs[AnalysisTurn][0][-1].content
     assert material == "对话材料：\n用户: 帮我分析这段微信聊天：我：就那样聊……她：嗯。"
-    assert fake.structured_inputs[ChatAnalysis][0][-1].content.startswith(material + "\n\n")
 
 
 def test_talkmate_session_source_is_labeled(make_graph):
     graph, _ = make_graph(
         structured={
             **_analysis_intent(),
-            **_feasible(subject="talkmate_session"),
-            **_analysis(subject="talkmate_session"),
+            **_feasible(subject="talkmate_session", analysis=_analysis(subject="talkmate_session")),
         }
     )
 
@@ -136,11 +132,11 @@ def test_talkmate_session_source_is_labeled(make_graph):
 def test_fresh_thread_session_subject_corrected_to_external(make_graph):
     """程序事实修正（步骤 23 验收发现）：会话无任何已提交回复时，
     "本次会话"没有可分析内容，模型误判的 talkmate_session 来源被程序改为外部来源。"""
-    graph, _ = make_graph(
+    graph, fake = make_graph(
         structured={
             **_analysis_intent(),
-            **_feasible(subject="talkmate_session", sufficient=True),
-            **_analysis(subject="talkmate_session"),
+            **_feasible(subject="talkmate_session", analysis=_analysis(subject="talkmate_session")),
+            ChatAnalysis: _analysis(),
         }
     )
 
@@ -151,6 +147,28 @@ def test_fresh_thread_session_subject_corrected_to_external(make_graph):
 
     assert result["analysis"]["subject"] == "external_chat"
     assert "来源：外部聊天记录" in result["messages"][-1].content
+    assert fake.structured_calls == {IntentResult: 1, AnalysisTurn: 1, ChatAnalysis: 1}
+    assert "判定来源：external_chat" in fake.structured_inputs[ChatAnalysis][0][-1].content
+
+
+@pytest.mark.parametrize("retry_fails", [False, True])
+def test_sufficient_without_conclusion_retries_once(make_graph, retry_fails):
+    graph, fake = make_graph(
+        structured={**_analysis_intent(), **_feasible(), ChatAnalysis: _analysis()},
+        structured_error={ChatAnalysis: RuntimeError("补生成失败")} if retry_fails else None,
+    )
+    result = graph.invoke(
+        {"messages": [HumanMessage(content="帮我分析这段微信聊天")]}, _cfg("t1")
+    )
+
+    assert fake.structured_calls == {IntentResult: 1, AnalysisTurn: 1, ChatAnalysis: 1}
+    if retry_fails:
+        assert result["next_action"] == "chat_analysis_degraded"
+        assert len(fake.chat_inputs) == 1
+    else:
+        assert result["next_action"] == "chat_analysis"
+        assert result["analysis"]["findings"]
+        assert fake.chat_inputs == []
 
 
 def test_insufficient_material_asks_background_once(make_graph):
@@ -161,6 +179,7 @@ def test_insufficient_material_asks_background_once(make_graph):
                 sufficient=False,
                 missing_background=["哪一方是用户", "双方关系"],
                 clarification_question="材料里哪一位是你？你们是什么关系？",
+                analysis=_analysis(),
             ),
         }
     )
@@ -183,7 +202,7 @@ def test_insistence_after_clarification_yields_limited_analysis(make_graph):
         structured={
             **_analysis_intent(),
             **_feasible(sufficient=False),
-            **_analysis(limited=True, limitations=[]),  # 模型没写局限，程序应兜底
+            ChatAnalysis: _analysis(limited=True, limitations=[]),  # 模型没写局限，程序应兜底
         }
     )
 
@@ -209,14 +228,13 @@ def test_findings_without_evidence_are_dropped_and_deduplicated(make_graph):
     graph, _ = make_graph(
         structured={
             **_analysis_intent(),
-            **_feasible(),
-            **_analysis(
+            **_feasible(analysis=_analysis(
                 findings=[
                     DimensionFinding(dimension="沟通分寸", evidence="  ", observation="无依据"),
                     DimensionFinding(dimension="表达清晰度", evidence="用户引用了原话", observation="正常"),
                     DimensionFinding(dimension="表达清晰度", evidence="重复维度", observation="应被去重"),
                 ],
-            ),
+            )),
         }
     )
 
@@ -231,7 +249,7 @@ def test_findings_without_evidence_are_dropped_and_deduplicated(make_graph):
 def test_feasibility_failure_degrades_to_prose(make_graph):
     graph, fake = make_graph(
         structured={**_analysis_intent()},
-        structured_error={AnalysisFeasibility: RuntimeError("结构化不可用")},
+        structured_error={AnalysisTurn: RuntimeError("结构化不可用")},
         replies=[AIMessage(content="初步观察：你开启话题很主动，但背景交代不足。")],
     )
 
@@ -243,7 +261,7 @@ def test_feasibility_failure_degrades_to_prose(make_graph):
     assert result["analysis"]["mode"] == "degraded"
     assert "初步观察" in result["messages"][-1].content
     assert len(fake.chat_inputs) == 1
-    assert fake.chat_inputs[0][-1].content == fake.structured_inputs[AnalysisFeasibility][0][-1].content
+    assert fake.chat_inputs[0][-1].content == fake.structured_inputs[AnalysisTurn][0][-1].content
 
 
 # ---------- API 层（内存桩：存档隔离，历史不落外部原文） ----------
@@ -296,7 +314,7 @@ def _api_client(monkeypatch):
 
 def test_analysis_archives_conclusion_but_not_history(make_fake_llm, monkeypatch):
     make_fake_llm(
-        structured={**_analysis_intent(), **_feasible(), **_analysis()}
+        structured={**_analysis_intent(), **_feasible(analysis=_analysis())}
     )
     client = _api_client(monkeypatch)
     stored = []
@@ -335,7 +353,7 @@ def test_analysis_archives_conclusion_but_not_history(make_fake_llm, monkeypatch
 
 
 def test_anonymous_analysis_replies_without_archiving(make_fake_llm, monkeypatch):
-    make_fake_llm(structured={**_analysis_intent(), **_feasible(), **_analysis()})
+    make_fake_llm(structured={**_analysis_intent(), **_feasible(analysis=_analysis())})
     client = _api_client(monkeypatch)
 
     import app.api.chat as chat_api
@@ -363,18 +381,18 @@ def test_insistence_flow_across_turns_uses_stashed_material(make_fake_llm, monke
                 IntentResult(intent=INTENT_CHAT_ANALYSIS, confidence=0.95, reason="分析"),
                 IntentResult(intent=INTENT_CHAT_ANALYSIS, confidence=0.95, reason="坚持分析"),
             ],
-            AnalysisFeasibility: [
-                AnalysisFeasibility(
+            AnalysisTurn: [
+                AnalysisTurn(
                     subject="external_chat", sufficient=False,
                     missing_background=["哪一方是用户"],
                     clarification_question="材料里哪一位是你？你们是什么关系？",
                 ),
-                AnalysisFeasibility(
+                AnalysisTurn(
                     subject="external_chat", sufficient=False,
                     missing_background=["哪一方是用户"],
                 ),
             ],
-            **_analysis(limited=True, limitations=[]),
+            ChatAnalysis: _analysis(limited=True, limitations=[]),
         }
     )
     client = _api_client(monkeypatch)
@@ -437,7 +455,7 @@ def test_expired_or_other_users_material_is_not_used(make_fake_llm, monkeypatch,
     clock[0] += later
     followup = client.post("/api/chat", json={**body, "message": "直接分析吧", "user_id": followup_owner})
     assert followup.json()["next_action"] == "analysis_need_background"
-    assert "她说提前到了" not in fake.structured_inputs[AnalysisFeasibility][-1][-1].content
+    assert "她说提前到了" not in fake.structured_inputs[AnalysisTurn][-1][-1].content
 
 
 def test_regular_chat_restores_pending_material_without_resending_or_extending_it(make_fake_llm, monkeypatch):

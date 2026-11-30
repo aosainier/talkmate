@@ -18,7 +18,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
 from app.agent import nodes
-from app.agent.analysis import AnalysisFeasibility
+from app.agent.analysis import AnalysisTurn
 from app.agent.intent import INTENT_CHAT_ANALYSIS, IntentResult
 from app.agent.scoring import ChatScore, DimensionScore
 from app.chat import store as chat_store
@@ -45,7 +45,7 @@ def _scoring_feasible(mode="single", sufficient=True, **overrides) -> dict:
         sufficient=sufficient, missing_background=[], clarification_question=None,
     )
     base.update(overrides)
-    return {AnalysisFeasibility: AnalysisFeasibility(**base)}
+    return {AnalysisTurn: AnalysisTurn(**base)}
 
 
 def _single_score(**overrides) -> dict:
@@ -129,7 +129,7 @@ def test_single_score_renders_items_and_program_overall(make_graph):
     assert result["score"]["scope"] == "single"
     assert result["score"]["overall"] == 3.5
     # 两次结构化调用（分流判断 + 评分），无普通生成
-    assert fake.structured_calls.get(AnalysisFeasibility, 0) == 1
+    assert fake.structured_calls.get(AnalysisTurn, 0) == 1
     assert fake.structured_calls.get(ChatScore, 0) == 1
     assert fake.chat_inputs == []
 
@@ -254,7 +254,7 @@ def test_structured_failure_degrades_to_prose(
     assert "暂时无法生成结构化评分" in result["messages"][-1].content
     assert len(fake.chat_inputs) == 1
     assert build_transcript.call_count == expected_builds
-    feasibility_prompt = fake.structured_inputs[AnalysisFeasibility][0][-1].content
+    feasibility_prompt = fake.structured_inputs[AnalysisTurn][0][-1].content
     if pending:
         assert pending in feasibility_prompt
     if prior_count:

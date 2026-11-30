@@ -82,7 +82,7 @@ def test_review_routes_and_renders_standard_sections(make_graph):
     assert result["review"]["mode"] == "standard"
     assert result["review"]["summary"].startswith("这次主要聊了")
     # 复盘走结构化输出通道（不经过普通生成），且没有多余的工具/澄清调用
-    assert fake.structured_calls.get(ChatReview, 0) == 1
+    assert fake.structured_calls == {IntentResult: 1, ChatReview: 1}
     assert fake.chat_inputs == []
 
 
@@ -191,6 +191,7 @@ def test_insufficient_history_skips_review_without_llm(make_graph):
     assert result["next_action"] == "review_skipped"
     assert "还没有足够的内容" in result["messages"][-1].content
     assert result.get("review") is None
+    assert fake.structured_calls == {IntentResult: 1}
     assert fake.chat_inputs == []  # 不值得调模型
 
 

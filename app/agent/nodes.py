@@ -33,6 +33,7 @@ from app.agent.analysis import (
     ANALYSIS_TRANSCRIPT_LIMIT,
     AnalysisFeasibility,
     CLARIFICATION_MARKER,
+    apply_analysis_rules,
     build_chat_transcript,
     degraded_analysis,
     format_analysis,
@@ -370,11 +371,11 @@ def chat_analysis_node(state: ChatState) -> dict:
     """沟通表现分析工作流（REQ-04）：双来源、追问背景、有限分析降级。
 
     流程（程序控制，模型只负责判断与生成）：
-    1. 可行性判断（来源 + 材料是否充分）；
+    1. 一次调用返回可行性判断，分析材料充分时一并返回结构化分析；
     2. 材料不足且从未追问过 -> 只回一条带固定标记的追问，本轮结束
        （标记让下一轮能识别"追问后仍未补充"的坚持场景）；
-    3. 材料充分，或追问过仍不补充 -> 生成分析（后者强制标记为有限分析）；
-    4. 可行性判断不可用 -> 单次普通生成的降级分析。
+    3. 结论缺失、来源不符或追问后材料仍不足时补生成分析；
+    4. 结构化调用失败时降级为单次普通生成的分析。
     REQ-05 评分请求（request=scoring）由同一可行性判断识别后转入 _run_scoring。
     结构化结论写入 State.analysis，由 API 层存档（只存结论，外部原文不落库）；
     分析轮不写入会话记录（api 层既有行为），聊天原文不进任何持久层。
@@ -385,18 +386,11 @@ def chat_analysis_node(state: ChatState) -> dict:
         material = HumanMessage(content=f"[此前提交的分析材料（未存档）]\n{pending}")
         messages = [*messages[:-1], material, *messages[-1:]]
     transcript = build_chat_transcript(messages, limit=ANALYSIS_TRANSCRIPT_LIMIT)
+    has_assistant_history = any(isinstance(m, AIMessage) for m in messages)
     try:
-        feasibility = plan_chat_analysis(transcript)
+        feasibility = plan_chat_analysis(transcript, has_assistant_history=has_assistant_history)
     except Exception:
-        feasibility = None
-
-    if feasibility is None:
-        text = degraded_analysis(transcript)
-        return {
-            "messages": [AIMessage(content=text)],
-            "analysis": {"mode": "degraded", "conclusion": text},
-            "next_action": "chat_analysis_degraded",
-        }
+        return _degraded_analysis_reply(transcript)
 
     if feasibility.request == "trajectory":
         return _growth_trajectory_reply(state)
@@ -408,9 +402,7 @@ def chat_analysis_node(state: ChatState) -> dict:
             score_transcript = transcript
         return _run_scoring(state, feasibility, score_transcript)
 
-    if feasibility.subject == "talkmate_session" and not any(
-        isinstance(m, AIMessage) for m in messages
-    ):
+    if feasibility.subject == "talkmate_session" and not has_assistant_history:
         # 程序事实修正（验收实测：模型偶发误判来源）：会话里没有任何已提交
         # 助手回复时，"本次会话"没有可分析内容，材料只可能是消息中粘贴的
         # 外部对话。来源修正由程序完成，不依赖模型自觉（约束 #6）。
@@ -430,9 +422,14 @@ def chat_analysis_node(state: ChatState) -> dict:
             "next_action": "analysis_need_background",
         }
 
-    analysis = generate_chat_analysis(
-        feasibility, transcript, limited=not feasibility.sufficient
-    )
+    limited = not feasibility.sufficient
+    analysis = feasibility.analysis
+    if limited or analysis is None or analysis.subject != feasibility.subject:
+        try:
+            analysis = generate_chat_analysis(feasibility, transcript, limited=limited)
+        except Exception:
+            return _degraded_analysis_reply(transcript)
+    analysis = apply_analysis_rules(analysis, limited=limited)
     if analysis.subject != feasibility.subject:
         # 结论的来源标签强制对齐程序判定的来源（同上，不依赖模型自觉）
         analysis = analysis.model_copy(update={"subject": feasibility.subject})
@@ -440,6 +437,15 @@ def chat_analysis_node(state: ChatState) -> dict:
         "messages": [AIMessage(content=format_analysis(analysis))],
         "analysis": analysis.model_dump(mode="json"),
         "next_action": "chat_analysis",
+    }
+
+
+def _degraded_analysis_reply(transcript: str) -> dict:
+    text = degraded_analysis(transcript)
+    return {
+        "messages": [AIMessage(content=text)],
+        "analysis": {"mode": "degraded", "conclusion": text},
+        "next_action": "chat_analysis_degraded",
     }
 
 
