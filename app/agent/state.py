@@ -59,3 +59,5 @@ class ChatState(TypedDict):
     # API 层设置：上一轮分析已追问过背景而本轮仍未补充时为 True，
     # 节点据此走"有限分析"分支（分析轮不落库，追问状态只能由 API 传递）。
     analysis_prior_asked: bool | None
+    # 上一轮的外部分析材料，仅供分析节点读取，随本轮临时检查点清理。
+    analysis_pending_material: str | None

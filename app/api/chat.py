@@ -2,6 +2,8 @@
 
 import logging
 from contextlib import contextmanager
+from threading import Lock
+from time import monotonic
 from typing import Annotated
 from uuid import uuid4
 
@@ -47,11 +49,38 @@ router = APIRouter(prefix="/api", tags=["chat"])
 logger = logging.getLogger(__name__)
 _POSTGRES_TEXT = r"^[^\x00]+$"
 
-# 沟通分析追问状态机的暂存区（仅内存，进程重启即丢）：
-# 追问背景时记录当轮用户消息（可能含粘贴的外部原文），下一轮分析请求时注入回图，
-# 使"追问后仍不补充 -> 有限分析"有材料可用。原文永不进数据库或检查点——
-# 这正是 REQ-04"外部聊天原文不默认保存"的落地方式。
-_PENDING_ANALYSIS_MATERIAL: dict[str, str] = {}
+# 外部材料只在进程内按会话和归属暂存，超时或超量时清理。
+_ANALYSIS_MATERIAL_TTL_SECONDS = 30 * 60
+_ANALYSIS_MATERIAL_LIMIT = 1000
+_AnalysisKey = tuple[str, str | None]
+_AnalysisMaterial = tuple[float, str]
+_PENDING_ANALYSIS_MATERIAL: dict[_AnalysisKey, _AnalysisMaterial] = {}
+_ANALYSIS_MATERIAL_LOCK = Lock()
+
+
+def _take_analysis_material(key: _AnalysisKey) -> _AnalysisMaterial | None:
+    """取走本轮材料，防止并发请求重复消费，并忽略已过期内容。"""
+    with _ANALYSIS_MATERIAL_LOCK:
+        entry = _PENDING_ANALYSIS_MATERIAL.pop(key, None)
+        if entry is not None and monotonic() - entry[0] < _ANALYSIS_MATERIAL_TTL_SECONDS:
+            return entry
+    return None
+
+
+def _save_analysis_material(key: _AnalysisKey, entry: _AnalysisMaterial) -> None:
+    """清理过期材料并保留最近的记录，恢复旧条目时沿用原始时间。"""
+    with _ANALYSIS_MATERIAL_LOCK:
+        cutoff = monotonic() - _ANALYSIS_MATERIAL_TTL_SECONDS
+        expired = [item for item, (created, _) in _PENDING_ANALYSIS_MATERIAL.items() if created <= cutoff]
+        for item in expired:
+            del _PENDING_ANALYSIS_MATERIAL[item]
+        current = _PENDING_ANALYSIS_MATERIAL.get(key)
+        if entry[0] <= cutoff or (current is not None and current[0] >= entry[0]):
+            return
+        _PENDING_ANALYSIS_MATERIAL[key] = entry
+        if len(_PENDING_ANALYSIS_MATERIAL) > _ANALYSIS_MATERIAL_LIMIT:
+            oldest = min(_PENDING_ANALYSIS_MATERIAL, key=lambda item: _PENDING_ANALYSIS_MATERIAL[item][0])
+            del _PENDING_ANALYSIS_MATERIAL[oldest]
 
 
 class ChatRequest(BaseModel):
@@ -164,25 +193,18 @@ def chat(req: ChatRequest) -> ChatResponse:
     ]
     messages.append(HumanMessage(content=req.message))
 
-    # 注入上一轮追问时暂存的分析材料（用后即弃；本轮不是分析请求则原样退回）
-    prior_asked = False
-    pending_material = _PENDING_ANALYSIS_MATERIAL.pop(req.thread_id, None)
-    if pending_material is not None:
-        messages.insert(
-            -1,
-            HumanMessage(content=f"[此前提交的分析材料（未存档）]\n{pending_material}"),
-        )
-        prior_asked = True
-
     graph = get_chat_graph()
     run_id = uuid4().hex
     config = {"configurable": {"thread_id": run_id}}
+    material_key = (req.thread_id, req.user_id)
+    pending_material = _take_analysis_material(material_key)
     try:
         result = graph.invoke(
             {
                 "messages": messages,
                 "confirmed_memory": observations,
-                "analysis_prior_asked": prior_asked,
+                "analysis_prior_asked": pending_material is not None,
+                "analysis_pending_material": pending_material[1] if pending_material else None,
                 "score_history": score_history,
                 "active_simulation": active_simulation,
                 "growth_records": growth_records,
@@ -197,6 +219,8 @@ def chat(req: ChatRequest) -> ChatResponse:
         # 统一异常出口：模型/网络错误转 502，内部细节不暴露给客户端；
         # 但服务端必须留痕（logger.exception 打印完整堆栈）以便排查。
         logger.exception("聊天生成失败（thread_id=%s）", req.thread_id)
+        if pending_material is not None:
+            _save_analysis_material(material_key, pending_material)
         raise HTTPException(
             status_code=502, detail="AI 服务暂时不可用，请稍后再试"
         ) from exc
@@ -208,16 +232,15 @@ def chat(req: ChatRequest) -> ChatResponse:
     # 聊天分析入口可能包含用户粘贴的外部对话，暂不写入普通会话记录。
     new_revision = snapshot.revision
     if intent != INTENT_CHAT_ANALYSIS:
+        if pending_material is not None:
+            _save_analysis_material(material_key, pending_material)
         with _translate_storage_errors():
             new_revision = append_turn(
                 req.thread_id, req.user_id, snapshot.revision, req.message, reply
             )
-        if pending_material is not None:
-            # 本轮不是分析请求，暂存材料原样退回，等待下一次分析
-            _PENDING_ANALYSIS_MATERIAL[req.thread_id] = pending_material
     elif result.get("next_action") == "analysis_need_background":
         # 追问背景：暂存当轮用户消息（可能含粘贴原文），供下一轮有限分析使用
-        _PENDING_ANALYSIS_MATERIAL[req.thread_id] = req.message
+        _save_analysis_material(material_key, (monotonic(), req.message))
 
     review_payload = result.get("review")
     memory_candidate = None

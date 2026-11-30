@@ -412,6 +412,64 @@ def test_insistence_flow_across_turns_uses_stashed_material(make_fake_llm, monke
     assert len(stored) == 1
 
 
+@pytest.mark.parametrize("later, followup_owner", [(1800, "owner"), (1, "other")])
+def test_expired_or_other_users_material_is_not_used(make_fake_llm, monkeypatch, later, followup_owner):
+    from app.api import chat as chat_api
+
+    clock = [100.0]
+    monkeypatch.setattr(chat_api, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(chat_api, "_PENDING_ANALYSIS_MATERIAL", {})
+    fake = make_fake_llm(structured={**_analysis_intent(), **_feasible(sufficient=False)})
+    client = _api_client(monkeypatch)
+    body = {"thread_id": "unclaimed", "message": "私人材料：她说提前到了。"}
+    first = client.post("/api/chat", json={**body, "user_id": "owner"})
+    assert first.json()["next_action"] == "analysis_need_background"
+
+    clock[0] += later
+    followup = client.post("/api/chat", json={**body, "message": "直接分析吧", "user_id": followup_owner})
+    assert followup.json()["next_action"] == "analysis_need_background"
+    assert "她说提前到了" not in fake.structured_inputs[AnalysisFeasibility][-1][-1].content
+
+
+def test_regular_chat_restores_pending_material_without_resending_or_extending_it(make_fake_llm, monkeypatch):
+    from app.api import chat as chat_api
+    from app.agent.intent import INTENT_NORMAL
+
+    pending = {("interrupt", "owner"): (100.0, "私人材料：她说提前到了。")}
+    monkeypatch.setattr(chat_api, "monotonic", lambda: 101.0)
+    monkeypatch.setattr(chat_api, "_PENDING_ANALYSIS_MATERIAL", pending)
+    fake = make_fake_llm(structured={
+        IntentResult: IntentResult(intent=INTENT_NORMAL, confidence=0.95, reason="闲聊"),
+    })
+    response = _api_client(monkeypatch).post("/api/chat", json={
+        "thread_id": "interrupt", "message": "在吗？", "user_id": "owner",
+    })
+
+    assert response.status_code == 200
+    assert pending == {("interrupt", "owner"): (100.0, "私人材料：她说提前到了。")}
+    for call in (fake.structured_inputs[IntentResult][-1], fake.chat_inputs[-1]):
+        assert all("她说提前到了" not in message.content for message in call)
+
+
+def test_pending_material_capacity_evicts_oldest_and_write_purges_expired(monkeypatch):
+    from app.api import chat as chat_api
+
+    clock = [0.0]
+    pending = {}
+    monkeypatch.setattr(chat_api, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(chat_api, "_PENDING_ANALYSIS_MATERIAL", pending)
+    for index in range(1001):
+        clock[0] = float(index)
+        chat_api._save_analysis_material((str(index), None), (clock[0], str(index)))
+
+    assert len(pending) == 1000
+    assert ("0", None) not in pending
+    assert pending[("1", None)] == (1.0, "1")
+    clock[0] += 1800
+    chat_api._save_analysis_material(("latest", None), (clock[0], "新材料"))
+    assert list(pending) == [("latest", None)]
+
+
 # ---------- 存档层（本机 PostgreSQL 独立 schema） ----------
 
 

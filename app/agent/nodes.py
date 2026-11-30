@@ -376,6 +376,10 @@ def chat_analysis_node(state: ChatState) -> dict:
     分析轮不写入会话记录（api 层既有行为），聊天原文不进任何持久层。
     """
     messages = state["messages"]
+    pending = state.get("analysis_pending_material")
+    if pending:
+        material = HumanMessage(content=f"[此前提交的分析材料（未存档）]\n{pending}")
+        messages = [*messages[:-1], material, *messages[-1:]]
     try:
         feasibility = plan_chat_analysis(messages)
     except Exception:
