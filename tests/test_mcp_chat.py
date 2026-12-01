@@ -23,6 +23,20 @@ from app.rag.web_search import WebSearchHit
 from mcp_server.server import create_server
 
 
+def test_mcp_subprocess_can_receive_compose_postgres_password(monkeypatch):
+    monkeypatch.setenv("PGPASSWORD", "synthetic-postgres-password")
+    monkeypatch.setenv("UNRELATED_PRIVATE_ENV", "synthetic-unrelated-value")
+    launch = Mock(side_effect=OSError("模拟子进程不可用。"))
+    monkeypatch.setattr(mcp_client, "stdio_client", launch)
+
+    with pytest.raises(mcp_client.McpUnavailable):
+        mcp_client.call_tool("query_confirmed_memory", {"utterance": "安排会议"}, user_id="owner")
+
+    passed_env = launch.call_args.args[0].env
+    assert passed_env["PGPASSWORD"] == "synthetic-postgres-password"
+    assert "UNRELATED_PRIVATE_ENV" not in passed_env
+
+
 @pytest.mark.parametrize("lookup_outcome", ["hit", "miss", "web_hit", "unavailable", "transport_error"])
 def test_graph_tool_results_match_in_both_modes(
     lookup_outcome, make_graph, monkeypatch, fake_gap_recorder, fake_web_search,

@@ -140,5 +140,6 @@ def test_public_case_is_an_internal_hint_and_preserves_web_fallback(
     assert "https://example.org/guide" in web.content
     fake_web_search.assert_called_once()
     prompt = fake.chat_inputs[-1][0].content
-    assert SUMMARY in prompt and "备用思考路径" in prompt and "不引用、不转述" in prompt
+    assert SUMMARY in query.content and SUMMARY not in prompt
+    assert "备用思考路径" in prompt and "不引用、不转述" in prompt
     assert PRIVATE not in prompt and str(record.id) not in prompt and str(case.id) not in prompt

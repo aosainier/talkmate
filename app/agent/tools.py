@@ -12,12 +12,14 @@
 知识查询从本机向量库取候选并做相关性筛选，给模型返回带出处的片段。
 """
 
+import json
 import logging
 from datetime import datetime
 
 from langchain_core.messages import AnyMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.prebuilt import ToolRuntime
+from langgraph.prebuilt.tool_node import ToolCallRequest
 from pydantic import TypeAdapter, ValidationError
 
 from app.agent import mcp_client
@@ -34,11 +36,45 @@ from app.rag.web_search import WebSearchUnavailable, search_web
 
 logger = logging.getLogger(__name__)
 _SEARCH_HITS = TypeAdapter(list[SearchHit])
+_MAX_TOPIC_LENGTH = 400
+_TOOL_ARGUMENTS = {
+    "query_communication_knowledge": {"topic"},
+    "search_web_resources": {"query"},
+    "get_current_time": set(),
+}
+
+
+def _clean_topic(value: str) -> str | None:
+    """工具接收有长度限制的单行主题词。"""
+    if len(value) > _MAX_TOPIC_LENGTH or not value.isprintable():
+        return None
+    return value.strip() or None
+
+
+def validate_tool_call(request: ToolCallRequest, execute):
+    """按工具名和参数白名单执行，拒绝信息只反馈给模型继续生成。"""
+    call = request.tool_call
+    expected = _TOOL_ARGUMENTS.get(call["name"])
+    arguments = call["args"]
+    if expected is not None and arguments.keys() == expected and all(
+        isinstance(value, str) and _clean_topic(value) is not None for value in arguments.values()
+    ):
+        return execute(request)
+    return ToolMessage(
+        content="工具或参数不符合本轮调用要求。请使用已声明的工具及其指定参数。",
+        name=call["name"], tool_call_id=call["id"], status="error",
+    )
+
+
+def tool_failure_message(error: Exception) -> str:
+    """只把通用故障信息送回模型，诊断日志保留异常类型。"""
+    logger.warning("工具执行失败", extra={"error_type": type(error).__name__})
+    return "工具暂不可用，请根据现有信息继续。"
 
 
 def _search_relevant_knowledge(topic: str) -> list[SearchHit]:
     """使用配置的工具调用方式，保持现有的相关性与业务错误语义。"""
-    if mcp_client.mcp_enabled() and len(topic) <= 400 and "\x00" not in topic:
+    if mcp_client.mcp_enabled():
         try:
             result = mcp_client.call_tool("query_communication_knowledge", {"topic": topic})
             hits = _SEARCH_HITS.validate_python(result.get("hits"))
@@ -54,7 +90,7 @@ def _search_relevant_knowledge(topic: str) -> list[SearchHit]:
 
 def _record_verified_gap(query: str) -> None:
     """只在工作流已获得双未命中后调用，传输故障时复用原有幂等写入。"""
-    if mcp_client.mcp_enabled() and len(query) <= 400 and "\x00" not in query:
+    if mcp_client.mcp_enabled():
         try:
             result = mcp_client.call_tool("record_knowledge_gap", {"topic": query})
             if result.get("result") not in ("recorded", "duplicate", "knowledge_hit", "web_hit"):
@@ -74,10 +110,9 @@ def query_communication_knowledge(topic: str) -> tuple[str, dict[str, str | list
     topic 传简短中文关键词，例如：冷场、开场、接话、表达好感、情绪回应。
     若没有匹配条目，会明确告知"暂无相关条目"。
     """
-    if not topic or not topic.strip():
-        return "未提供主题，无法查询知识库。", {"status": "invalid"}
-
-    cleaned = topic.strip()
+    cleaned = _clean_topic(topic)
+    if cleaned is None:
+        return "请提供简短的单行主题。", {"status": "invalid"}
     try:
         hits = _search_relevant_knowledge(cleaned)
     except KnowledgeSearchError as exc:
@@ -89,12 +124,14 @@ def query_communication_knowledge(topic: str) -> tuple[str, dict[str, str | list
         case_hints = search_public_cases(cleaned)
     except PublicCaseUnavailable:
         logger.warning("公共案例检索暂不可用，继续使用本轮知识检索结果。")
+        case_hints = []
+    if hits:
+        content = "\n\n".join(f"来源：《{hit.title}》\n{hit.content}" for hit in hits)
     else:
-        if case_hints:
-            artifact["public_case_hints"] = case_hints
-    if not hits:
-        return f"知识库中暂无『{cleaned}』相关条目。", artifact
-    content = "\n\n".join(f"来源：《{hit.title}》\n{hit.content}" for hit in hits)
+        content = f"知识库中暂无『{cleaned}』相关条目。"
+    if case_hints:
+        artifact["public_case_hints"] = case_hints
+        content += "\n\n通用沟通思路（备用参考）\n" + json.dumps(case_hints, ensure_ascii=False)
     return content, artifact
 
 
@@ -121,7 +158,7 @@ def web_fallback_request(messages: list[AnyMessage]) -> tuple[str, str] | None:
 @tool(response_format="content_and_artifact")
 def search_web_resources(query: str, runtime: ToolRuntime) -> tuple[str, dict[str, str]]:
     """内部沟通知识不足时，搜索公开资料，返回可引用的标题、链接和摘要。"""
-    query = query.strip()
+    query = _clean_topic(query)
     request = web_fallback_request(runtime.state["messages"])
     if request is None or query != request[0]:
         return "请先查本轮沟通知识库，公开搜索只用于同一主题的查询兜底。", {"status": "blocked"}
@@ -150,5 +187,6 @@ def get_current_time() -> str:
     return f"现在是 {now:%Y-%m-%d %H:%M}，{weekdays[now.weekday()]}。"
 
 
-# 问题解决工作流可用的工具集合（bind_tools 时传入）
-PS_TOOLS = [query_communication_knowledge, search_web_resources, get_current_time]
+# 网页补查由工作流在知识检索之后发起。
+MODEL_TOOLS = [query_communication_knowledge, get_current_time]
+PS_TOOLS = [*MODEL_TOOLS, search_web_resources]

@@ -1,5 +1,9 @@
 # 密钥与本地环境（绝不能提交）
 .env
+.env.*
+!.env.example
+*.pem
+*.key
 
 # Python
 __pycache__/

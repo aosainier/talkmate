@@ -647,3 +647,62 @@ def load_growth_timeline(user_id: str) -> list[dict]:
         )
     records.sort(key=lambda item: item["date"], reverse=True)
     return records[:_GROWTH_PER_KIND]
+
+
+_ARCHIVE_TABLES = (
+    ("reviews", "chat_reviews"),
+    ("analyses", "chat_analyses"),
+    ("scores", "chat_scores"),
+    ("simulations", "simulations"),
+)
+
+
+def _archive_target(table: str) -> sql.Composed:
+    target = sql.SQL("{} WHERE user_id = %s AND thread_id = %s").format(sql.Identifier(table))
+    if table == "simulations":
+        target += sql.SQL(" AND status = 'finished'")
+    return target
+
+
+def _require_archive_owner(connection: psycopg.Connection, thread_id: str, user_id: str) -> None:
+    owned = connection.execute(
+        "SELECT 1 FROM chat_sessions WHERE thread_id = %s AND user_id = %s",
+        (thread_id, user_id),
+    ).fetchone()
+    if owned is None:
+        raise SessionNotFound
+
+
+def preview_archives(thread_id: str, user_id: str) -> dict[str, list[int]]:
+    """为受信任操作者选出这次可确认删除的会话存档 ID。"""
+    try:
+        with get_connection() as connection:
+            _require_archive_owner(connection, thread_id, user_id)
+            return {
+                kind: [row[0] for row in connection.execute(
+                    sql.SQL("SELECT id FROM ") + _archive_target(table) + sql.SQL(" ORDER BY id"),
+                    (user_id, thread_id),
+                ).fetchall()]
+                for kind, table in _ARCHIVE_TABLES
+            }
+    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
+        raise ChatStorageUnavailable from exc
+
+
+def delete_archives(thread_id: str, user_id: str, archive_ids: dict[str, list[int]]) -> dict[str, int]:
+    """在同一事务中删除已确认的记录，保留预览后新增的记录和进行中练习。"""
+    try:
+        with get_connection() as connection:
+            _require_archive_owner(connection, thread_id, user_id)
+            deleted = {}
+            for kind, table in _ARCHIVE_TABLES:
+                ids = archive_ids.get(kind, [])
+                deleted[kind] = 0
+                if ids:
+                    deleted[kind] = connection.execute(
+                        sql.SQL("DELETE FROM ") + _archive_target(table) + sql.SQL(" AND id = ANY(%s)"),
+                        (user_id, thread_id, ids),
+                    ).rowcount
+            return deleted
+    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
+        raise ChatStorageUnavailable from exc

@@ -7,6 +7,8 @@
 4. 模型不请求工具时一步结束（循环零开销）。
 """
 
+from unittest.mock import Mock
+
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
@@ -43,8 +45,9 @@ def _ps_intent() -> dict:
     }
 
 
-def _tool_call_msg(name: str = "query_communication_knowledge",
-                   args: dict | None = None) -> AIMessage:
+def _tool_call_msg(
+    name: str = "query_communication_knowledge", args: dict | None = None, *, call_id: str = "call_1",
+) -> AIMessage:
     """构造一条带工具调用请求的 AI 消息（模拟模型的返回）。"""
     return AIMessage(
         content="",
@@ -52,7 +55,7 @@ def _tool_call_msg(name: str = "query_communication_knowledge",
             {
                 "name": name,
                 "args": args if args is not None else {"topic": "冷场"},
-                "id": "call_1",
+                "id": call_id,
                 "type": "tool_call",
             }
         ],
@@ -124,7 +127,7 @@ def test_full_tool_loop(make_graph, fake_web_search):
     fake_web_search.assert_not_called()
 
 
-def test_tool_miss_searches_web_before_final_answer(make_graph, fake_web_search, fake_gap_recorder):
+def test_tool_miss_searches_web_before_final_answer(make_graph, fake_web_search, fake_gap_recorder, monkeypatch):
     fake_web_search.return_value = [WebSearchHit("公开指南", "https://example.org/guide", "先确认字幕需求。")]
     graph, fake = make_graph(
         structured=_ps_intent(),
@@ -133,6 +136,8 @@ def test_tool_miss_searches_web_before_final_answer(make_graph, fake_web_search,
             AIMessage(content="可以参考 https://example.org/guide 。"),
         ]
     )
+    bind_tools = Mock(return_value=fake)
+    monkeypatch.setattr(fake, "bind_tools", bind_tools)
 
     result = graph.invoke(
         {"messages": [HumanMessage(content="视频会议实时字幕怎么安排？")]}, _cfg("t1")
@@ -147,6 +152,9 @@ def test_tool_miss_searches_web_before_final_answer(make_graph, fake_web_search,
     fake_web_search.assert_called_once_with("视频会议实时字幕", raise_unavailable=True)
     fake_gap_recorder.assert_not_called()
     assert len(fake.chat_inputs) == 2
+    assert [tool.name for tool in bind_tools.call_args.args[0]] == [
+        "query_communication_knowledge", "get_current_time",
+    ]
 
 
 def test_model_cannot_search_web_before_internal_lookup(make_graph, fake_web_search):
@@ -160,6 +168,69 @@ def test_model_cannot_search_web_before_internal_lookup(make_graph, fake_web_sea
     result = graph.invoke({"messages": [HumanMessage(content="沟通问题")]}, _cfg("t1"))
 
     assert result["messages"][2].artifact == {"status": "blocked"}
+    fake_web_search.assert_not_called()
+
+
+@pytest.mark.parametrize(("name", "arguments"), [
+    ("unregistered_tool", {}),
+    ("query_communication_knowledge", {"topic": "冷场", "unexpected_field": "example"}),
+    ("query_communication_knowledge", {"topic": "冷" * 401}),
+    ("query_communication_knowledge", {"topic": "会议\n开场"}),
+    ("query_communication_knowledge", {"topic": 123}),
+])
+def test_invalid_tool_names_and_arguments_are_rejected(
+    name, arguments, make_graph, monkeypatch, fake_web_search, fake_gap_recorder,
+):
+    search = Mock()
+    monkeypatch.setattr("app.agent.tools.search_knowledge", search)
+    graph, _ = make_graph(
+        structured=_ps_intent(),
+        replies=[_tool_call_msg(name, arguments), AIMessage(content="继续提供通用建议。")],
+    )
+
+    result = graph.invoke({"messages": [HumanMessage(content="怎么沟通？")]}, _cfg("invalid"))
+
+    (tool_result,) = [message for message in result["messages"] if isinstance(message, ToolMessage)]
+    assert tool_result.status == "error" and tool_result.tool_call_id == "call_1"
+    assert tool_result.content == "工具或参数不符合本轮调用要求。请使用已声明的工具及其指定参数。"
+    assert result["messages"][-1].content == "继续提供通用建议。"
+    search.assert_not_called()
+    fake_web_search.assert_not_called()
+    fake_gap_recorder.assert_not_called()
+
+
+def test_tool_runtime_error_is_replaced_by_generic_feedback(make_graph, monkeypatch, caplog):
+    search = Mock(side_effect=RuntimeError("internal datastore detail"))
+    monkeypatch.setattr("app.agent.tools.search_knowledge", search)
+    graph, fake = make_graph(
+        structured=_ps_intent(),
+        replies=[_tool_call_msg(), AIMessage(content="继续提供通用建议。")],
+    )
+
+    result = graph.invoke({"messages": [HumanMessage(content="冷场怎么办？")]}, _cfg("safe-error"))
+
+    (tool_result,) = [message for message in fake.chat_inputs[-1] if isinstance(message, ToolMessage)]
+    assert tool_result.status == "error"
+    assert tool_result.content == "工具暂不可用，请根据现有信息继续。"
+    assert "internal datastore detail" not in caplog.text
+    assert result["messages"][-1].content == "继续提供通用建议。"
+
+
+def test_time_lookup_can_be_followed_by_knowledge_search(make_graph, fake_web_search):
+    graph, _ = make_graph(
+        structured=_ps_intent(),
+        replies=[
+            _tool_call_msg("get_current_time", {}),
+            _tool_call_msg(call_id="call_2"),
+            AIMessage(content="可以用开放式问题接住冷场。"),
+        ],
+    )
+
+    result = graph.invoke({"messages": [HumanMessage(content="现在几点？冷场怎么办？")]}, _cfg("two-tools"))
+
+    tools = [message for message in result["messages"] if isinstance(message, ToolMessage)]
+    assert [message.name for message in tools] == ["get_current_time", "query_communication_knowledge"]
+    assert all(message.status == "success" for message in tools)
     fake_web_search.assert_not_called()
 
 

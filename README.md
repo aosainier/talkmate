@@ -263,7 +263,7 @@ uv run python -c "from app.core.db import init_db; init_db()"
 - [x] 步骤 30：容器化前端对接
 - [x] 步骤 31：日志与异常完善
 - [x] 步骤 32：接口与端到端测试
-- [ ] 步骤 33：安全检查
+- [x] 步骤 33：安全检查
 
 #### 步骤 28 构建和验证后端镜像
 
@@ -345,6 +345,10 @@ uv run --locked --offline python -m scripts.acceptance_phase5
 ```
 
 验收覆盖接口校验、故障响应和 CORS，以及复盘存档与记忆确认、分析评分与模拟练习存档、知识检索与历史读回。出现失败、跳过或外部 Python 网络尝试时，脚本返回非零退出码。上述用例也随全量 `pytest` 执行。
+
+#### 步骤 33 安全检查与会话存档清理
+
+密钥轮换、SQL 和工具边界、按用户与会话预览和确认删除存档的命令见 [安全检查](docs/SECURITY.md)。
 
 ### 性能优化（docs/PERF-BACKLOG.md）
 

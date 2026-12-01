@@ -46,7 +46,7 @@ from app.agent.nodes import (
     simulation_node,
 )
 from app.agent.state import ChatState
-from app.agent.tools import PS_TOOLS
+from app.agent.tools import PS_TOOLS, tool_failure_message, validate_tool_call
 
 # 无条件连向 END 的工作流节点（problem_check/problem_solving 有自己的条件边）
 _TERMINAL_NODES = (
@@ -74,7 +74,10 @@ def build_graph():
     builder.add_node("simulation", simulation_node)
     # ToolNode：LangGraph 预置节点，执行上一条消息里的全部 tool_calls，
     # 并把结果包装成 ToolMessage 回填 State（工具抛异常也会转为错误消息，不炸图）
-    builder.add_node("ps_tools", ToolNode(PS_TOOLS))
+    builder.add_node(
+        "ps_tools",
+        ToolNode(PS_TOOLS, handle_tool_errors=tool_failure_message, wrap_tool_call=validate_tool_call),
+    )
 
     builder.add_edge(START, "intent")
     builder.add_conditional_edges("intent", route_by_intent, INTENT_TO_NODE)

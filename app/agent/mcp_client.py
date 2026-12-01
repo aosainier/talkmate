@@ -20,7 +20,7 @@ from app.core.config import get_settings
 ToolName = Literal["query_communication_knowledge", "query_confirmed_memory", "record_knowledge_gap"]
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _TOOL_ENV = {
-    "DATABASE_URL", "EMBEDDING_MODEL", "TAVILY_API_KEY",
+    "DATABASE_URL", "PGPASSWORD", "EMBEDDING_MODEL", "TAVILY_API_KEY",
     "LLM_PROVIDER", "LLM_TIMEOUT_SECONDS", "LLM_USE_SYSTEM_PROXY",
     "DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL",
 }
