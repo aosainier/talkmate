@@ -140,6 +140,17 @@ def init_db() -> None:
         )
         connection.execute(
             """
+            CREATE TABLE IF NOT EXISTS knowledge_sections (
+                id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                document_pk INTEGER NOT NULL REFERENCES knowledge_documents(id) ON DELETE CASCADE,
+                section_index INTEGER NOT NULL,
+                content TEXT NOT NULL,
+                UNIQUE (document_pk, section_index)
+            )
+            """
+        )
+        connection.execute(
+            """
             CREATE TABLE IF NOT EXISTS knowledge_chunks (
                 id SERIAL PRIMARY KEY,
                 document_pk INTEGER NOT NULL REFERENCES knowledge_documents(id) ON DELETE CASCADE,
@@ -157,7 +168,17 @@ def init_db() -> None:
             "ALTER TABLE knowledge_chunks ADD COLUMN IF NOT EXISTS embedding_normalized BOOLEAN NOT NULL DEFAULT FALSE"
         )
         connection.execute(
+            """
+            ALTER TABLE knowledge_chunks ADD COLUMN IF NOT EXISTS parent_section_id BIGINT
+            REFERENCES knowledge_sections(id) ON DELETE SET NULL
+            """
+        )
+        connection.execute(
             "CREATE INDEX IF NOT EXISTS knowledge_chunks_model_dim ON knowledge_chunks (embed_model, dim)"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS knowledge_chunks_parent_section ON knowledge_chunks (parent_section_id)"
+            " WHERE parent_section_id IS NOT NULL"
         )
         connection.execute(
             """
@@ -207,6 +228,26 @@ def init_db() -> None:
             )
             """
         )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS accounts (
+                user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                username TEXT UNIQUE NOT NULL,
+                password_salt BYTEA NOT NULL,
+                password_hash BYTEA NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS auth_sessions (
+                token_hash BYTEA PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES accounts(user_id) ON DELETE CASCADE,
+                expires_at TIMESTAMPTZ NOT NULL
+            )
+            """
+        )
+        connection.execute("CREATE INDEX IF NOT EXISTS auth_sessions_expiry ON auth_sessions (expires_at)")
         # user_id 为空表示旧客户端发起的匿名会话；revision 用于校验并发写入。
         connection.execute(
             """
@@ -218,6 +259,8 @@ def init_db() -> None:
             )
             """
         )
+        connection.execute("CREATE INDEX IF NOT EXISTS chat_sessions_user_id ON chat_sessions (user_id)")
+        connection.execute("ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ")
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS chat_messages (
@@ -233,6 +276,18 @@ def init_db() -> None:
             """
             CREATE INDEX IF NOT EXISTS chat_messages_thread_id_id
             ON chat_messages (thread_id, id)
+            """
+        )
+        connection.execute(
+            "ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS stream_turn_id UUID"
+        )
+        connection.execute(
+            "ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS stream_replaceable BOOLEAN NOT NULL DEFAULT FALSE"
+        )
+        connection.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS chat_messages_stream_turn
+            ON chat_messages (thread_id, stream_turn_id) WHERE stream_turn_id IS NOT NULL
             """
         )
         connection.execute(

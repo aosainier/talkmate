@@ -1,9 +1,9 @@
 """管理知识文档入库，并在 Python 中按余弦相似度检索 PostgreSQL 向量。"""
 
+from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
-from heapq import nsmallest
 from itertools import chain
 from math import fsum, hypot, isfinite
 from pathlib import Path
@@ -14,7 +14,7 @@ from psycopg.types.json import Jsonb
 
 from app.core.config import get_settings
 from app.core.db import DatabaseNotConfiguredError, get_connection, init_db
-from app.rag.chunker import chunk_document
+from app.rag.chunker import SectionedChunk, chunk_document_with_parents
 from app.rag.embedder import EMBEDDING_DIMENSIONS, Embedder, EmbeddingError, embed_query
 from app.rag.loader import LoadedDocument, load_directory
 
@@ -25,8 +25,10 @@ MIN_KNOWLEDGE_SCORE = 0.60
 SUPPLEMENT_DOC_PREFIX = "gap-supplement-"
 _CANDIDATE_BATCH_SIZE = 500
 _KNOWLEDGE_CANDIDATES = sql.SQL("""
-    SELECT d.doc_id, d.title, d.category, c.chunk_index, c.content, c.embedding, c.embedding_normalized
+    SELECT d.doc_id, d.title, d.category, c.chunk_index, c.content, c.embedding, c.embedding_normalized,
+           p.id, p.content
     FROM knowledge_chunks c JOIN knowledge_documents d ON c.document_pk = d.id
+    LEFT JOIN knowledge_sections p ON p.id = c.parent_section_id AND p.document_pk = d.id
     WHERE c.embed_model = %s AND c.dim = %s
 """)
 
@@ -54,6 +56,12 @@ class SearchHit:
     chunk_index: int
     content: str
     score: float
+    parent_content: str | None = None
+
+    @property
+    def context(self) -> str:
+        """生成时使用父块正文，旧知识片段沿用原文。"""
+        return self.parent_content or self.content
 
 
 class KnowledgeSearchError(RuntimeError):
@@ -114,7 +122,7 @@ def list_knowledge_gaps(limit: int = 50, *, only_open: bool = False) -> list[Kno
 
 
 def search_knowledge(query: str, top_k: int = 4) -> list[SearchHit]:
-    """分批对兼容片段计算余弦分数，保留全量候选中排名最高的结果。"""
+    """分批按子块向量排序，每个父块只保留分数最高的命中。"""
     query = query.strip()
     if not query or top_k <= 0:
         return []
@@ -129,10 +137,7 @@ def search_knowledge(query: str, top_k: int = 4) -> list[SearchHit]:
         if query_vector is None:
             raise KnowledgeSearchError("查询向量的维度或数值无效。")
         with get_connection() as connection, candidate_rows(connection, _KNOWLEDGE_CANDIDATES, params) as rows:
-            return nsmallest(
-                top_k, _score_knowledge(rows, query_vector),
-                key=lambda hit: (-hit.score, hit.doc_id, hit.chunk_index),
-            )
+            return _best_knowledge_contexts(rows, query_vector, top_k)
     except EmbeddingError as exc:
         raise KnowledgeSearchError("无法生成查询向量。") from exc
     except (DatabaseNotConfiguredError, psycopg.Error) as exc:
@@ -152,12 +157,26 @@ def candidate_rows(connection, statement: sql.SQL, params: tuple):
         yield chain.from_iterable(iter(lambda: cursor.fetchmany(_CANDIDATE_BATCH_SIZE), []))
 
 
-def _score_knowledge(rows, query_vector):
-    for doc_id, title, category, chunk_index, content, vector, normalized in rows:
+def _knowledge_rank(hit: SearchHit) -> tuple[float, str, int]:
+    return -hit.score, hit.doc_id, hit.chunk_index
+
+
+def _best_knowledge_contexts(rows, query_vector, top_k: int) -> list[SearchHit]:
+    best: dict[int | tuple[str, int], SearchHit] = {}
+    for doc_id, title, category, chunk_index, content, vector, normalized, parent_id, parent_content in rows:
         candidate_vector = unit_vector(vector, already_normalized=normalized)
-        if candidate_vector is not None:
-            score = fsum(a * b for a, b in zip(query_vector, candidate_vector))
-            yield SearchHit(doc_id, title, category, chunk_index, content, score)
+        if candidate_vector is None:
+            continue
+        score = fsum(a * b for a, b in zip(query_vector, candidate_vector))
+        hit = SearchHit(doc_id, title, category, chunk_index, content, score, parent_content)
+        group = parent_id if parent_id is not None else (doc_id, chunk_index)
+        previous = best.get(group)
+        if previous is None or _knowledge_rank(hit) < _knowledge_rank(previous):
+            best[group] = hit
+            if len(best) > top_k:
+                worst = max(best, key=lambda key: _knowledge_rank(best[key]))
+                del best[worst]
+    return sorted(best.values(), key=_knowledge_rank)
 
 
 def unit_vector(vector: object, *, already_normalized: bool = False) -> list[float] | None:
@@ -206,18 +225,20 @@ def ingest_directory(path: str | Path, embedder: Embedder) -> IngestReport:
     return IngestReport(len(documents), chunk_count, len(skipped))
 
 
-def embed_document(document: LoadedDocument, embedder: Embedder) -> tuple[list[str], list[list[float]]]:
-    """切分并向量化整篇文档，确认片段和向量齐全后供调用方写库。"""
-    chunks = chunk_document(document)
+def embed_document(document: LoadedDocument, embedder: Embedder) -> tuple[list[SectionedChunk], list[list[float]]]:
+    """切分文档，只对子块生成向量，写入前验证所有向量。"""
+    chunks = chunk_document_with_parents(document)
+    if not chunks:
+        return [], []
     try:
-        vectors = embedder.embed_texts(chunks)
+        vectors = embedder.embed_texts([chunk.content for chunk in chunks])
     except EmbeddingError as exc:
         raise IngestError(f"文档「{document.doc_id}」向量化失败。{exc}") from exc
     _validate_vectors(document.doc_id, chunks, vectors)
     return chunks, vectors
 
 
-def _validate_vectors(doc_id: str, chunks: list[str], vectors: list[list[float]]) -> None:
+def _validate_vectors(doc_id: str, chunks: list[SectionedChunk], vectors: list[list[float]]) -> None:
     if len(vectors) != len(chunks):
         raise IngestError(f"文档「{doc_id}」的向量数与片段数不一致。")
     for index, vector in enumerate(vectors):
@@ -233,18 +254,19 @@ def _validate_vectors(doc_id: str, chunks: list[str], vectors: list[list[float]]
 def write_document(
     connection: psycopg.Connection,
     document: LoadedDocument,
-    chunks: list[str],
+    chunks: Sequence[str | SectionedChunk],
     vectors: list[list[float]],
     embed_model: str,
     *,
     replace_existing: bool = True,
 ) -> int:
-    """在调用方提供的事务里写入整篇文档，并返回数据库文档 ID。"""
+    """在调用方的事务中写入父块和子块，同时兼容无父块的旧调用方。"""
     upsert = (
         "ON CONFLICT (doc_id) DO UPDATE SET title = EXCLUDED.title, category = EXCLUDED.category"
         if replace_existing else ""
     )
     normalized_vectors = [unit_vector(vector) for vector in vectors]
+    parents = {chunk.parent_index: chunk.parent_content for chunk in chunks if isinstance(chunk, SectionedChunk)}
     with connection.cursor() as cursor:
         cursor.execute(
             f"""
@@ -257,22 +279,38 @@ def write_document(
         )
         document_pk = cursor.fetchone()[0]
 
+        parent_ids = {}
+        if parents:
+            cursor.execute(
+                """
+                INSERT INTO knowledge_sections (document_pk, section_index, content)
+                SELECT %s, parent.section_index, parent.content
+                FROM unnest(%s::integer[], %s::text[]) AS parent(section_index, content)
+                ON CONFLICT (document_pk, section_index) DO UPDATE SET content = EXCLUDED.content
+                RETURNING section_index, id
+                """,
+                (document_pk, list(parents), list(parents.values())),
+            )
+            parent_ids = dict(cursor.fetchall())
         cursor.executemany(
             """
             INSERT INTO knowledge_chunks (
-                document_pk, chunk_index, content, embedding, dim, embed_model, embedding_normalized
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s)
+                document_pk, chunk_index, content, embedding, dim, embed_model, embedding_normalized,
+                parent_section_id
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (document_pk, chunk_index) DO UPDATE
             SET content = EXCLUDED.content, embedding = EXCLUDED.embedding,
                 dim = EXCLUDED.dim, embed_model = EXCLUDED.embed_model,
-                embedding_normalized = EXCLUDED.embedding_normalized
+                embedding_normalized = EXCLUDED.embedding_normalized, parent_section_id = EXCLUDED.parent_section_id
             """,
             (
                 (
-                    document_pk, index, content, Jsonb(normalized if normalized is not None else vector),
+                    document_pk, index, chunk if isinstance(chunk, str) else chunk.content,
+                    Jsonb(normalized if normalized is not None else vector),
                     len(vector), embed_model, normalized is not None,
+                    None if isinstance(chunk, str) else parent_ids[chunk.parent_index],
                 )
-                for index, (content, vector, normalized) in enumerate(zip(chunks, vectors, normalized_vectors))
+                for index, (chunk, vector, normalized) in enumerate(zip(chunks, vectors, normalized_vectors, strict=True))
             ),
         )
 
@@ -280,5 +318,9 @@ def write_document(
         cursor.execute(
             "DELETE FROM knowledge_chunks WHERE document_pk = %s AND chunk_index >= %s",
             (document_pk, len(chunks)),
+        )
+        cursor.execute(
+            "DELETE FROM knowledge_sections WHERE document_pk = %s AND section_index <> ALL(%s)",
+            (document_pk, list(parents)),
         )
         return document_pk

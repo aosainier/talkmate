@@ -1,7 +1,7 @@
 # TalkMate 性能优化待办（步骤 19~28 验收产出，2026-11-29）
 
-> **使用方式**：交给 AI 助手按 P0 → P1 → P2 顺序执行，每个任务一个独立提交。
-> **铁律**（与 HANDOFF-PHASE2-5.md 第 0.4 节一致）：测试全离线（FakeLLM/FakeEmbedder 计数断言）、
+> **使用方式**：按 P0 → P1 → P2 顺序执行，每个任务一个独立提交。
+> **测试规范**：测试全离线（FakeLLM/FakeEmbedder 计数断言）、
 > 新增 get_llm/get_embedder 消费模块必须补 conftest patch、关键规则程序控制、每步一个 commit。
 
 ## 验收时的确认基线（不要误改的"合格项"）

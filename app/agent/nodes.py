@@ -139,7 +139,10 @@ def intent_node(state: ChatState) -> dict:
     问题解决轮的"信息是否充分"随意图在同一次结构化调用中一并判出
     （性能任务 2b），problem_check 不再为它单独调用模型。
     """
-    result = classify_intent_result(state["messages"], state.get("active_simulation"))
+    return intent_update(classify_intent_result(state["messages"], state.get("active_simulation")))
+
+
+def intent_update(result) -> dict:
     return {
         "intent": result.intent,
         # 仅问题解决意图携带充分性判断；其他意图显式清空，避免残留影响下一轮
@@ -181,24 +184,31 @@ def problem_solving_node(state: ChatState) -> dict:
     """
     fallback = web_fallback_request(state["messages"])
     if fallback is not None:
-        call = {"name": "search_web_resources", "args": {"query": fallback[0]}, "id": uuid4().hex}
-        return {"messages": [AIMessage(content="", tool_calls=[call])]}
+        return web_fallback_update(fallback[0])
 
+    strategy = followup_strategy(state)
+    response = get_llm().bind_tools(MODEL_TOOLS).invoke(problem_messages(state, strategy))
+    return {"messages": [response], "next_action": f"ps_generate:{strategy}"}
+
+
+def web_fallback_update(topic: str) -> dict:
+    call = {"name": "search_web_resources", "args": {"query": topic}, "id": uuid4().hex}
+    return {"messages": [AIMessage(content="", tool_calls=[call])]}
+
+
+def followup_strategy(state: ChatState) -> str:
     observations = state.get("confirmed_memory") or []
-    strategy = "standard"
     if observations:
         try:
-            plan = plan_followup(observations, state["messages"])
-            strategy = plan.strategy
+            return plan_followup(observations, state["messages"]).strategy
         except Exception:
-            strategy = "standard"  # 跟进判断不可用 -> 普通建议路径
+            pass  # 跟进判断不可用 -> 普通建议路径
+    return "standard"
 
-    llm = get_llm().bind_tools(MODEL_TOOLS)
+
+def problem_messages(state: ChatState, strategy: str) -> list:
     prompt = _PROBLEM_PROMPT + strategy_instruction(strategy)
-    messages = [_reply_prompt(prompt, state)]
-    messages += list(state["messages"])
-    response = llm.invoke(messages)
-    return {"messages": [response], "next_action": f"ps_generate:{strategy}"}
+    return [_reply_prompt(prompt, state), *state["messages"]]
 
 
 def emotional_sharing_node(state: ChatState) -> dict:

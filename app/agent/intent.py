@@ -18,11 +18,11 @@
 
 from typing import Literal
 
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
 from app.agent.simulation import MODE_COACH
-from app.core.llm import get_llm
+from app.core.llm import get_llm, without_thinking_for_simple_request
 
 # ---- 七种意图（REQ-02）。用中文值：与需求文档一致，模型输出更稳定 ----
 INTENT_PROBLEM_SOLVING = "问题解决"
@@ -64,7 +64,8 @@ INTENT_SYSTEM_PROMPT = """你是 TalkMate 的意图识别模块。判断用户�
 - 缺少场景/对象/期望结果等关键信息 -> answerable=false，
   并给出一个自然、温和的澄清问题（一次只问一个）；
 - 不臆测用户没说出的背景。
-其他意图 answerable 填 null，clarification_question 留空。"""
+其他意图 answerable 填 null，clarification_question 留空。
+reason 用不超过 12 字简述。"""
 
 # 模拟练习进行中的附加判据：场景内的发言属于模拟练习，避免被误判为普通交流
 _SIMULATION_ACTIVE_SUFFIX = """当前有一个进行中的模拟练习（场景：{scenario}；你扮演：{persona}；模式：{mode_label}）。
@@ -90,17 +91,14 @@ INTENT_TO_NODE = {
 _CONFIDENCE_THRESHOLD = 0.5
 
 
-def classify_intent_result(
-    messages: list, active_simulation: dict | None = None
-) -> IntentResult:
-    """完整意图判断（问题解决意图附带信息充分性），含全部兜底路径。"""
+def _intent_messages(messages: list, active_simulation: dict | None) -> list:
     last_human = next(
         (m for m in reversed(messages) if isinstance(m, HumanMessage)), None
     )
     content = getattr(last_human, "content", None)
     # 边界：没有人类消息或内容为空，不值得调模型
     if not isinstance(content, str) or not content.strip():
-        return IntentResult(intent=INTENT_NORMAL, confidence=1, reason="没有人类发言")
+        return []
 
     system_prompt = INTENT_SYSTEM_PROMPT
     if active_simulation:
@@ -111,17 +109,14 @@ def classify_intent_result(
             mode_label="教练模式" if mode == MODE_COACH else "沉浸模式",
         )
 
-    try:
-        result = get_llm().with_structured_output(IntentResult).invoke(
-            [
-                SystemMessage(content=system_prompt),
-                HumanMessage(content=content),
-            ]
-        )
-    except Exception:
-        # 解析失败 / 网络异常：走最保守的普通交流，保证图不崩
-        return IntentResult(intent=INTENT_NORMAL, confidence=1, reason="意图识别异常兜底")
+    return [SystemMessage(content=system_prompt), HumanMessage(content=content)]
 
+
+def _failed_intent() -> IntentResult:
+    return IntentResult(intent=INTENT_NORMAL, confidence=1, reason="意图识别异常兜底")
+
+
+def _normalize_intent(result: IntentResult | None) -> IntentResult:
     if result is None:
         return IntentResult(intent=INTENT_EXPLORE_GUIDE, confidence=1, reason="意图返回为空兜底")
     if result.confidence < _CONFIDENCE_THRESHOLD:
@@ -132,6 +127,137 @@ def classify_intent_result(
             reason="低置信度降级引导",
         )
     return result
+
+
+_GREETING_INPUTS = frozenset({
+    "你好", "您好", "嗨", "哈喽", "早上好", "下午好", "晚上好", "hi", "hello", "hey", "在吗",
+})
+_MENU_CHOICE_INPUTS = frozenset({"1", "2", "3", "4", "5", "6"})
+_ACTIVE_SIMULATION_REVIEW_INPUTS = frozenset({
+    "帮我复盘这次聊天", "帮我复盘", "复盘这次聊天", "总结一下这次聊天",
+})
+_REVIEW_INPUTS = _ACTIVE_SIMULATION_REVIEW_INPUTS | frozenset({
+    "复盘一下", "总结一下我们聊了什么", "就聊到这吧",
+})
+_SIMULATION_START_INPUTS = frozenset({
+    "我想开始模拟聊天练习",
+    "我想开始模拟聊天练习，先向我介绍可以选择的场景",
+    "开始模拟练习",
+    "开始模拟聊天练习",
+    "模拟聊天练习",
+})
+_ANALYSIS_INPUTS = frozenset({
+    "请分析一下我的沟通表达",
+    "分析一下我的沟通表达",
+    "请给这次聊天做一次沟通评分",
+    "给这次聊天做一次沟通评分",
+    "给这次聊天打个分",
+    "帮我打个分",
+    "看看我的成长轨迹",
+    "查看我的成长轨迹",
+})
+_PRESET_OPENING_PROMPT = "第一次和对方见面时，我该怎么自然开启话题"
+_PRESET_REWRITE_PREFIX = "请帮我优化一段沟通表达。我想说的是"
+
+
+def fast_classify_intent(
+    messages: list,
+    active_simulation: dict | None = None,
+    *,
+    analysis_prior_asked: bool = False,
+) -> IntentResult | None:
+    """对明确的高频指令和页面预设入口直接分流，命中时免去一次分类模型请求。"""
+    if analysis_prior_asked or not messages:
+        return None
+    last_human = next((m for m in reversed(messages) if isinstance(m, HumanMessage)), None)
+    text = getattr(last_human, "content", None)
+    if not isinstance(text, str) or not text.strip():
+        return None
+
+    cleaned = text.strip()
+    normalized = cleaned.lower().rstrip("!！。？?~～ ").strip()
+    if not normalized:
+        return None
+
+    if active_simulation:
+        if normalized in _ACTIVE_SIMULATION_REVIEW_INPUTS:
+            return IntentResult(intent=INTENT_CHAT_REVIEW, confidence=1, reason="显式复盘指令")
+        from app.agent.simulation import judge_turn
+
+        if judge_turn(active_simulation, messages).action != "continue":
+            return IntentResult(intent=INTENT_SIMULATION, confidence=1, reason="模拟控制指令")
+        return None
+
+    if normalized in _GREETING_INPUTS:
+        return IntentResult(intent=INTENT_NORMAL, confidence=1, reason="日常问候")
+
+    if len(messages) >= 2 and isinstance(messages[-2], AIMessage) and "挑一个预设场景" in str(messages[-2].content):
+        from app.agent.simulation import PRESET_SCENARIOS
+
+        if normalized in _MENU_CHOICE_INPUTS or cleaned in PRESET_SCENARIOS:
+            return IntentResult(intent=INTENT_SIMULATION, confidence=1, reason="选择模拟场景")
+
+    if normalized in _REVIEW_INPUTS:
+        return IntentResult(intent=INTENT_CHAT_REVIEW, confidence=1, reason="显式复盘请求")
+
+    if normalized in _SIMULATION_START_INPUTS:
+        return IntentResult(intent=INTENT_SIMULATION, confidence=1, reason="显式模拟请求")
+
+    if normalized in _ANALYSIS_INPUTS:
+        return IntentResult(intent=INTENT_CHAT_ANALYSIS, confidence=1, reason="显式分析或评分")
+
+    if normalized == _PRESET_OPENING_PROMPT:
+        return IntentResult(
+            intent=INTENT_PROBLEM_SOLVING, confidence=1, reason="预设沟通问题", answerable=True,
+        )
+
+    if cleaned.startswith(_PRESET_REWRITE_PREFIX):
+        rest = cleaned[len(_PRESET_REWRITE_PREFIX):].lstrip()
+        if rest[:1] in {":", "："}:
+            body = rest[1:].strip()
+            if len(body) >= 4:
+                return IntentResult(
+                    intent=INTENT_PROBLEM_SOLVING, confidence=1, reason="预设表达优化", answerable=True,
+                )
+            if not body:
+                return IntentResult(
+                    intent=INTENT_PROBLEM_SOLVING,
+                    confidence=1,
+                    reason="缺少待优化原话",
+                    answerable=False,
+                    clarification_question="把你想说的那句话发给我吧，也可以顺便说说对方是谁、在什么场合说？",
+                )
+
+    return None
+
+
+def classify_intent_result(
+    messages: list, active_simulation: dict | None = None
+) -> IntentResult:
+    """完整意图判断（问题解决意图附带信息充分性），含全部兜底路径。"""
+    prompts = _intent_messages(messages, active_simulation)
+    if not prompts:
+        return IntentResult(intent=INTENT_NORMAL, confidence=1, reason="没有人类发言")
+    try:
+        result = get_llm().with_structured_output(IntentResult).invoke(prompts)
+    except Exception:
+        return _failed_intent()
+    return _normalize_intent(result)
+
+
+async def classify_intent_result_async(
+    messages: list, active_simulation: dict | None = None
+) -> IntentResult:
+    """流式请求的异步意图判断，沿用相同提示词和兜底规则。"""
+    prompts = _intent_messages(messages, active_simulation)
+    if not prompts:
+        return IntentResult(intent=INTENT_NORMAL, confidence=1, reason="没有人类发言")
+    try:
+        classifier = without_thinking_for_simple_request(get_llm())
+        result = await classifier.with_structured_output(IntentResult).ainvoke(prompts)
+    except Exception:
+        return _failed_intent()
+    return _normalize_intent(result)
 
 
 def classify_intent(messages: list, active_simulation: dict | None = None) -> str:

@@ -140,7 +140,7 @@ def pooled_schema_db(local_db_connection, offline_db_pool, monkeypatch):
 
 
 def test_chat_round_acquires_two_pool_connections(
-    pooled_schema_db, local_db_connection, make_fake_llm, monkeypatch
+    pooled_schema_db, local_db_connection, make_fake_llm, monkeypatch, account_client
 ):
     """一轮普通聊天恰好 2 次连接获取：读阶段作用域 1 次 + 提交 1 次（性能任务 3）。"""
     acquired = []
@@ -153,18 +153,15 @@ def test_chat_round_acquires_two_pool_connections(
     monkeypatch.setattr(db, "_open_pooled_connection", counting_open)
 
     make_fake_llm()  # 默认意图：普通交流；回复 fake-reply
-    from fastapi.testclient import TestClient
-
     from app.main import app
 
     thread_id = f"pool-{uuid4().hex}"
-    client = TestClient(app)
+    client = account_client(app, "pool-user")
     response = client.post(
         "/api/chat",
         json={
             "message": "今天有点累，随便聊聊",
             "thread_id": thread_id,
-            "user_id": "pool-user",
         },
     )
 

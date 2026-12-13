@@ -12,7 +12,7 @@ from langgraph.types import Command, interrupt
 from pydantic import BaseModel, StringConstraints, model_validator
 
 from app.chat.store import StoredMessage
-from app.core.llm import get_llm
+from app.core.llm import get_llm, without_thinking_for_simple_request
 from app.memory.store import MemoryConflict, MemoryKind, MemoryRecord, MemoryStatus
 
 
@@ -55,7 +55,7 @@ def extract_observation(messages: list[StoredMessage]) -> CandidateObservation |
         return None
     transcript = "\n".join(f"{message.role}: {message.content}" for message in recent)
     try:
-        result = get_llm().with_structured_output(MemoryExtraction).invoke([
+        result = without_thinking_for_simple_request(get_llm()).with_structured_output(MemoryExtraction).invoke([
             SystemMessage(content=_EXTRACTION_PROMPT),
             HumanMessage(content=transcript),
         ])

@@ -74,6 +74,19 @@ def test_cli_requires_review_then_publishes_the_reviewed_snapshot_once(
         ).fetchall() == [("external", SOURCE, "内容审核员", True, f"gap-supplement-{gap_id}")]
 
 
+def test_titles_alone_cannot_publish_or_close_a_gap(gap_id):
+    draft = _stage(gap_id, "# 会议总结\n## 归纳共识")
+    supplements.approve_supplement(draft.id, reviewer="内容审核员")
+    embedder = Mock()
+
+    with pytest.raises(supplements.SupplementError, match="可检索的正文"):
+        supplements.publish_supplement(draft.id, embedder)
+
+    embedder.embed_texts.assert_not_called()
+    assert supplements.get_supplement(draft.id).published_document_pk is None
+    assert store.list_knowledge_gaps(only_open=True)[0].id == gap_id
+
+
 @pytest.mark.parametrize("with_metadata", [True, False])
 def test_bulk_ingest_refuses_reviewed_workflow_inputs_before_embedding(tmp_path, monkeypatch, with_metadata):
     text = f"---\nsource_url: {SOURCE}\n---\n正文。" if with_metadata else "试图覆盖补充资料。"

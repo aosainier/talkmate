@@ -16,7 +16,7 @@ from typing import Literal
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
-from app.core.llm import get_llm
+from app.core.llm import get_llm, without_thinking_for_simple_request
 
 ReviewMode = Literal["standard", "deep", "content_only", "degraded"]
 
@@ -73,7 +73,7 @@ def generate_chat_review(messages: list) -> ChatReview | None:
         for m in usable[-_TRANSCRIPT_LIMIT:]
     )
     try:
-        result = get_llm().with_structured_output(ChatReview).invoke(
+        result = without_thinking_for_simple_request(get_llm()).with_structured_output(ChatReview).invoke(
             [
                 SystemMessage(content=_REVIEW_PROMPT),
                 HumanMessage(content=transcript),
@@ -89,7 +89,7 @@ def generate_chat_review(messages: list) -> ChatReview | None:
 def _degraded_review(transcript: str) -> ChatReview:
     """结构化复盘不可用时的文本降级：普通生成一次简要复盘。"""
     try:
-        response = get_llm().invoke(
+        response = without_thinking_for_simple_request(get_llm()).invoke(
             [
                 SystemMessage(content=_DEGRADED_PROMPT),
                 HumanMessage(content=transcript),

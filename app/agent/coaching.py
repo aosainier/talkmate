@@ -21,7 +21,7 @@ import json
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel
 
-from app.core.llm import get_llm
+from app.core.llm import get_llm, without_thinking_for_simple_request
 
 # 传给跟进判断的对话上下文上限：只看最近部分，控制 token
 _TRANSCRIPT_LIMIT = 20
@@ -79,7 +79,7 @@ _STRATEGY_INSTRUCTIONS = {
 
 def plan_followup(observations: list[str], messages: list) -> FollowupPlan:
     """判断跟进策略；调用失败或返回空时抛出异常，由节点降级为 standard。"""
-    result = get_llm().with_structured_output(FollowupPlan).invoke(
+    result = without_thinking_for_simple_request(get_llm()).with_structured_output(FollowupPlan).invoke(
         [
             SystemMessage(content=_FOLLOWUP_PROMPT),
             HumanMessage(

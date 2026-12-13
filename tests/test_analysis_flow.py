@@ -265,18 +265,18 @@ def test_feasibility_failure_degrades_to_prose(make_graph):
 # ---------- API 层（内存桩：存档隔离，历史不落外部原文） ----------
 
 
-def _api_client(monkeypatch):
+def _api_client(monkeypatch, account_client, user_id="u1"):
     """与 test_review_flow 相同的内存会话桩。"""
-    from fastapi.testclient import TestClient
-
     from app.api import chat as chat_api
     from app.chat.store import SessionHistory, SessionNotFound, StoredMessage
     from app.main import app
 
     sessions = {}
 
-    def read_history(thread_id, user_id, *, limit=None):
+    def read_history(thread_id, user_id, *, limit=None, require_existing=False):
         if thread_id not in sessions:
+            if require_existing:
+                raise SessionNotFound
             return SessionHistory(revision=0, messages=[])
         owner, history = sessions[thread_id]
         if owner != user_id:
@@ -307,19 +307,22 @@ def _api_client(monkeypatch):
     monkeypatch.setattr(chat_api, "append_turn", append_turn)
     monkeypatch.setattr(chat_api, "relevant_observations", lambda *_: [])
     monkeypatch.setattr(chat_api, "load_score_digest", lambda *_: [])
-    return TestClient(app)
+    return account_client(app, user_id), sessions
 
 
-def test_analysis_archives_conclusion_but_not_history(make_fake_llm, monkeypatch):
+def test_analysis_archives_conclusion_but_not_history(make_fake_llm, monkeypatch, account_client):
     make_fake_llm(
         structured={**_analysis_intent(), **_feasible(analysis=_analysis())}
     )
-    client = _api_client(monkeypatch)
+    client, sessions = _api_client(monkeypatch, account_client)
     stored = []
 
     import app.api.chat as chat_api
 
     def fake_store_analysis(thread_id, user_id, revision, analysis):
+        from app.chat.store import SessionHistory
+
+        sessions[thread_id] = (user_id, SessionHistory(revision, []))
         stored.append((thread_id, user_id, revision, analysis))
         return StoredAnalysis(
             id=3, thread_id=thread_id, source=analysis["subject"],
@@ -335,7 +338,6 @@ def test_analysis_archives_conclusion_but_not_history(make_fake_llm, monkeypatch
         json={
             "message": "帮我分析这段微信聊天：我：就那样聊。她：嗯。",
             "thread_id": "an-1",
-            "user_id": "u1",
         },
     )
 
@@ -343,7 +345,7 @@ def test_analysis_archives_conclusion_but_not_history(make_fake_llm, monkeypatch
     body = response.json()
     assert body["analysis"]["subject"] == "external_chat" and body["analysis"]["id"] == 3
     # REQ-04：分析轮不写入会话记录（外部原文不落库）
-    history = client.get("/api/chat/an-1/history", params={"user_id": "u1"}).json()
+    history = client.get("/api/chat/an-1/history").json()
     assert history["messages"] == []
     # 结论已存档（含来源与结构化内容），存档版本即分析时的会话版本
     assert stored[0][0] == "an-1" and stored[0][1] == "u1" and stored[0][2] == 0
@@ -352,7 +354,11 @@ def test_analysis_archives_conclusion_but_not_history(make_fake_llm, monkeypatch
 
 def test_anonymous_analysis_replies_without_archiving(make_fake_llm, monkeypatch):
     make_fake_llm(structured={**_analysis_intent(), **_feasible(analysis=_analysis())})
-    client = _api_client(monkeypatch)
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    client = TestClient(app)
 
     import app.api.chat as chat_api
 
@@ -366,12 +372,11 @@ def test_anonymous_analysis_replies_without_archiving(make_fake_llm, monkeypatch
         json={"message": "帮我分析这段微信聊天：我：在吗。她：嗯。", "thread_id": "an-2"},
     )
 
-    assert response.status_code == 200
-    assert response.json()["analysis"]["subject"] == "external_chat"
-    assert response.json()["analysis"].get("id") is None
+    assert response.status_code == 401
 
 
-def test_insistence_flow_across_turns_uses_stashed_material(make_fake_llm, monkeypatch):
+
+def test_insistence_flow_across_turns_uses_stashed_material(make_fake_llm, monkeypatch, account_client):
     """追问 -> 坚持：材料经内存暂存注入第二轮，有限分析有料可用且原文不落库。"""
     fake = make_fake_llm(
         structured={
@@ -393,12 +398,15 @@ def test_insistence_flow_across_turns_uses_stashed_material(make_fake_llm, monke
             ChatAnalysis: _analysis(limited=True, limitations=[]),
         }
     )
-    client = _api_client(monkeypatch)
+    client, sessions = _api_client(monkeypatch, account_client)
     stored = []
 
     import app.api.chat as chat_api
 
     def fake_store_analysis(thread_id, user_id, revision, analysis):
+        from app.chat.store import SessionHistory
+
+        sessions[thread_id] = (user_id, SessionHistory(revision, []))
         stored.append(analysis)
         return StoredAnalysis(
             id=5, thread_id=thread_id, source=analysis["subject"],
@@ -412,7 +420,7 @@ def test_insistence_flow_across_turns_uses_stashed_material(make_fake_llm, monke
         "/api/chat",
         json={
             "message": "帮我分析这段微信聊天：我：就那样聊。她：嗯。后来没聊了。",
-            "thread_id": "an-3", "user_id": "u1",
+            "thread_id": "an-3",
         },
     )
     assert r1.status_code == 200
@@ -420,7 +428,7 @@ def test_insistence_flow_across_turns_uses_stashed_material(make_fake_llm, monke
 
     r2 = client.post(
         "/api/chat",
-        json={"message": "不用管这些，你直接分析就行", "thread_id": "an-3", "user_id": "u1"},
+        json={"message": "不用管这些，你直接分析就行", "thread_id": "an-3"},
     )
 
     # 坚持 -> 有限分析（不再追问），局限由程序兜底
@@ -432,31 +440,31 @@ def test_insistence_flow_across_turns_uses_stashed_material(make_fake_llm, monke
     generation_input = fake.structured_inputs[ChatAnalysis][-1][1].content
     assert "就那样聊" in generation_input
     # 但原文不落库：两轮分析请求都没有写入会话历史
-    history = client.get("/api/chat/an-3/history", params={"user_id": "u1"}).json()
+    history = client.get("/api/chat/an-3/history").json()
     assert history["messages"] == []
     assert len(stored) == 1
 
 
 @pytest.mark.parametrize("later, followup_owner", [(1800, "owner"), (1, "other")])
-def test_expired_or_other_users_material_is_not_used(make_fake_llm, monkeypatch, later, followup_owner):
+def test_expired_or_other_users_material_is_not_used(make_fake_llm, monkeypatch, later, followup_owner, account_client):
     from app.api import chat as chat_api
 
     clock = [100.0]
     monkeypatch.setattr(chat_api, "monotonic", lambda: clock[0])
     monkeypatch.setattr(chat_api, "_PENDING_ANALYSIS_MATERIAL", {})
     fake = make_fake_llm(structured={**_analysis_intent(), **_feasible(sufficient=False)})
-    client = _api_client(monkeypatch)
+    client, _ = _api_client(monkeypatch, account_client, "owner")
     body = {"thread_id": "unclaimed", "message": "私人材料：她说提前到了。"}
-    first = client.post("/api/chat", json={**body, "user_id": "owner"})
+    first = client.post("/api/chat", json=body)
     assert first.json()["next_action"] == "analysis_need_background"
 
     clock[0] += later
-    followup = client.post("/api/chat", json={**body, "message": "直接分析吧", "user_id": followup_owner})
+    followup = account_client(client.app, followup_owner).post("/api/chat", json={**body, "message": "直接分析吧"})
     assert followup.json()["next_action"] == "analysis_need_background"
     assert "她说提前到了" not in fake.structured_inputs[AnalysisTurn][-1][-1].content
 
 
-def test_regular_chat_restores_pending_material_without_resending_or_extending_it(make_fake_llm, monkeypatch):
+def test_regular_chat_restores_pending_material_without_resending_or_extending_it(make_fake_llm, monkeypatch, account_client):
     from app.api import chat as chat_api
     from app.agent.intent import INTENT_NORMAL
 
@@ -466,8 +474,9 @@ def test_regular_chat_restores_pending_material_without_resending_or_extending_i
     fake = make_fake_llm(structured={
         IntentResult: IntentResult(intent=INTENT_NORMAL, confidence=0.95, reason="闲聊"),
     })
-    response = _api_client(monkeypatch).post("/api/chat", json={
-        "thread_id": "interrupt", "message": "在吗？", "user_id": "owner",
+    client, _ = _api_client(monkeypatch, account_client, "owner")
+    response = client.post("/api/chat", json={
+        "thread_id": "interrupt", "message": "在吗？",
     })
 
     assert response.status_code == 200
@@ -515,7 +524,8 @@ def test_analysis_store_round_trip_and_ownership(chat_db):
         chat_store.store_analysis("t-an", "intruder", 1, analysis)
     with pytest.raises(ValueError):
         chat_store.store_analysis("t-an", "u1", 1, {"subject": "未知来源"})
-    assert chat_store.list_analyses("missing", None) == []
+    with pytest.raises(chat_store.SessionNotFound):
+        chat_store.list_analyses("missing", None)
 
 
 def test_analysis_only_session_creates_skeleton_for_archiving(chat_db):

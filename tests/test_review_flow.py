@@ -232,18 +232,18 @@ class _RecordingStores:
         return MemoryRecord(**fields)
 
 
-def _api_client(monkeypatch):
+def _api_client(monkeypatch, account_client, user_id="u1"):
     """与 test_api_chat 相同的内存会话桩，避免依赖真实数据库。"""
-    from fastapi.testclient import TestClient
-
     from app.api import chat as chat_api
     from app.chat.store import SessionHistory, SessionNotFound, StoredMessage
     from app.main import app
 
     sessions = {}
 
-    def read_history(thread_id, user_id, *, limit=None):
+    def read_history(thread_id, user_id, *, limit=None, require_existing=False):
         if thread_id not in sessions:
+            if require_existing:
+                raise SessionNotFound
             return SessionHistory(revision=0, messages=[])
         owner, history = sessions[thread_id]
         if owner != user_id:
@@ -273,10 +273,10 @@ def _api_client(monkeypatch):
     monkeypatch.setattr(chat_api, "read_history", read_history)
     monkeypatch.setattr(chat_api, "append_turn", append_turn)
     monkeypatch.setattr(chat_api, "relevant_observations", lambda *_: [])
-    return TestClient(app)
+    return account_client(app, user_id)
 
 
-def test_review_flow_archives_and_proposes_memory(make_fake_llm, monkeypatch):
+def test_review_flow_archives_and_proposes_memory(make_fake_llm, monkeypatch, account_client):
     # 第一轮按普通交流回应，第二轮才是复盘请求（结构化结果按序列逐轮弹出）
     make_fake_llm(
         structured={
@@ -287,7 +287,7 @@ def test_review_flow_archives_and_proposes_memory(make_fake_llm, monkeypatch):
             **_review(primarily_emotional=False),
         }
     )
-    client = _api_client(monkeypatch)
+    client = _api_client(monkeypatch, account_client)
     recorder = _RecordingStores(
         monkeypatch,
         observation=CandidateObservation(
@@ -297,10 +297,10 @@ def test_review_flow_archives_and_proposes_memory(make_fake_llm, monkeypatch):
     )
 
     assert client.post(
-        "/api/chat", json={"message": "约会的时候冷场了怎么办", "thread_id": "rv-1", "user_id": "u1"}
+        "/api/chat", json={"message": "约会的时候冷场了怎么办", "thread_id": "rv-1"}
     ).status_code == 200
     response = client.post(
-        "/api/chat", json={"message": "帮我复盘一下这次聊天", "thread_id": "rv-1", "user_id": "u1"}
+        "/api/chat", json={"message": "帮我复盘一下这次聊天", "thread_id": "rv-1"}
     )
 
     assert response.status_code == 200
@@ -318,18 +318,18 @@ def test_review_flow_archives_and_proposes_memory(make_fake_llm, monkeypatch):
     assert recorder.stored_reviews[0][2] == 2
 
 
-def test_emotional_review_skips_auto_extraction(make_fake_llm, monkeypatch):
+def test_emotional_review_skips_auto_extraction(make_fake_llm, monkeypatch, account_client):
     make_fake_llm(
         structured={**_review_intent(), **_review(primarily_emotional=True)}
     )
-    client = _api_client(monkeypatch)
+    client = _api_client(monkeypatch, account_client)
     recorder = _RecordingStores(monkeypatch)
 
     client.post(
-        "/api/chat", json={"message": "我好难受", "thread_id": "rv-2", "user_id": "u1"}
+        "/api/chat", json={"message": "我好难受", "thread_id": "rv-2"}
     )
     response = client.post(
-        "/api/chat", json={"message": "帮我复盘一下", "thread_id": "rv-2", "user_id": "u1"}
+        "/api/chat", json={"message": "帮我复盘一下", "thread_id": "rv-2"}
     )
 
     assert response.status_code == 200
@@ -340,22 +340,24 @@ def test_emotional_review_skips_auto_extraction(make_fake_llm, monkeypatch):
 
 def test_anonymous_review_has_no_archive_and_no_memory(make_fake_llm, monkeypatch):
     make_fake_llm(structured={**_review_intent(), **_review()})
-    client = _api_client(monkeypatch)
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    client = TestClient(app)
     recorder = _RecordingStores(monkeypatch)
 
     client.post("/api/chat", json={"message": "第一次聊天", "thread_id": "rv-3"})
     response = client.post("/api/chat", json={"message": "帮我复盘", "thread_id": "rv-3"})
 
-    assert response.status_code == 200
-    assert response.json()["review"] is not None
-    assert response.json()["review"].get("id") is None  # 未存档
-    assert response.json()["memory_candidate"] is None
+    assert response.status_code == 401
     assert recorder.stored_reviews == []
 
 
-def test_reviews_listing_requires_ownership(make_fake_llm, monkeypatch):
+
+def test_reviews_listing_requires_ownership(make_fake_llm, monkeypatch, account_client):
     make_fake_llm(structured={**_review_intent(), **_review()})
-    client = _api_client(monkeypatch)
+    client = _api_client(monkeypatch, account_client, "owner")
 
     def list_reviews(thread_id, user_id, *, limit, offset):
         if thread_id == "rv-4" and user_id != "owner":
@@ -376,14 +378,14 @@ def test_reviews_listing_requires_ownership(make_fake_llm, monkeypatch):
     monkeypatch.setattr(chat_api, "list_reviews", list_reviews)
 
     client.post(
-        "/api/chat", json={"message": "第一句", "thread_id": "rv-4", "user_id": "owner"}
+        "/api/chat", json={"message": "第一句", "thread_id": "rv-4"}
     )
     client.post(
-        "/api/chat", json={"message": "帮我复盘", "thread_id": "rv-4", "user_id": "owner"}
+        "/api/chat", json={"message": "帮我复盘", "thread_id": "rv-4"}
     )
 
-    ok = client.get("/api/chat/rv-4/reviews", params={"user_id": "owner"})
-    denied = client.get("/api/chat/rv-4/reviews", params={"user_id": "intruder"})
+    ok = client.get("/api/chat/rv-4/reviews")
+    denied = account_client(client.app, "intruder").get("/api/chat/rv-4/reviews")
 
     assert ok.status_code == 200
     assert [r["id"] for r in ok.json()] == [7]
@@ -409,12 +411,11 @@ def test_review_store_round_trip_and_ownership(chat_db):
         chat_store.list_reviews("t-rev", "intruder")
     with pytest.raises(chat_store.SessionNotFound):
         chat_store.store_review("t-rev", "intruder", 1, review)
-    assert chat_store.list_reviews("missing-thread", None) == []
+    with pytest.raises(chat_store.SessionNotFound):
+        chat_store.list_reviews("missing-thread", None)
 
 
-def test_chat_api_archives_at_committed_revision(chat_db, make_fake_llm):
-    from fastapi.testclient import TestClient
-
+def test_chat_api_archives_at_committed_revision(chat_db, make_fake_llm, account_client):
     from app.main import app
 
     make_fake_llm(structured={**_review_intent(), **_review(primarily_emotional=True)})
@@ -422,13 +423,13 @@ def test_chat_api_archives_at_committed_revision(chat_db, make_fake_llm):
     user_id = "owner"
     chat_store.append_turn(thread_id, user_id, 0, "如何应对冷场？", "先聊共同话题。")
 
-    with TestClient(app) as client:
+    with account_client(app, user_id) as client:
         response = client.post("/api/chat", json={
-            "thread_id": thread_id, "user_id": user_id, "message": "帮我复盘一下这次聊天",
+            "thread_id": thread_id, "message": "帮我复盘一下这次聊天",
         })
         assert response.status_code == 200
         review_id = response.json()["review"]["id"]
-        archived = client.get(f"/api/chat/{thread_id}/reviews", params={"user_id": user_id})
+        archived = client.get(f"/api/chat/{thread_id}/reviews")
         assert archived.status_code == 200
         assert [review["id"] for review in archived.json()] == [review_id]
 

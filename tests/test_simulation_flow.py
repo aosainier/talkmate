@@ -529,10 +529,8 @@ def test_intent_prompt_aware_of_active_simulation(make_graph):
 # ---------- API 层（内存桩：事件持久化隔离） ----------
 
 
-def _api_client(monkeypatch, *, seed_thread=None, seed_history=None):
+def _api_client(monkeypatch, account_client, *, seed_thread=None, seed_history=None):
     """与 test_analysis_flow 相同的内存会话桩，可预置会话历史。"""
-    from fastapi.testclient import TestClient
-
     from app.api import chat as chat_api
     from app.chat.store import SessionHistory, SessionNotFound, StoredMessage
     from app.main import app
@@ -547,8 +545,10 @@ def _api_client(monkeypatch, *, seed_thread=None, seed_history=None):
             ),
         )
 
-    def read_history(thread_id, user_id, *, limit=None):
+    def read_history(thread_id, user_id, *, limit=None, require_existing=False):
         if thread_id not in sessions:
+            if require_existing:
+                raise SessionNotFound
             return SessionHistory(revision=0, messages=[])
         owner, history = sessions[thread_id]
         if owner != user_id:
@@ -580,10 +580,10 @@ def _api_client(monkeypatch, *, seed_thread=None, seed_history=None):
     monkeypatch.setattr(chat_api, "relevant_observations", lambda *_: [])
     monkeypatch.setattr(chat_api, "load_score_digest", lambda *_: [])
     monkeypatch.setattr(chat_api, "load_active_simulation", lambda *_: None)
-    return TestClient(app), sessions
+    return account_client(app, "u1"), sessions
 
 
-def test_start_persists_and_next_turn_injects_config(make_fake_llm, monkeypatch):
+def test_start_persists_and_next_turn_injects_config(make_fake_llm, monkeypatch, account_client):
     fake = make_fake_llm(
         structured={
             IntentResult: [
@@ -594,7 +594,7 @@ def test_start_persists_and_next_turn_injects_config(make_fake_llm, monkeypatch)
         },
         replies=[AIMessage(content="嗨，我也刚到，你呢？")],
     )
-    client, _ = _api_client(monkeypatch)
+    client, _ = _api_client(monkeypatch, account_client)
     stored = []
     active_holder = {"config": None}
 
@@ -617,13 +617,13 @@ def test_start_persists_and_next_turn_injects_config(make_fake_llm, monkeypatch)
 
     r1 = client.post(
         "/api/chat",
-        json={"message": "我想练习初次认识女生", "thread_id": "sim-1", "user_id": "u1"},
+        json={"message": "我想练习初次认识女生", "thread_id": "sim-1"},
     )
     assert r1.status_code == 200
     body = r1.json()
     assert body["simulation"]["event"] == "started" and body["simulation"]["id"] == 5
     # 模拟轮正常写入会话历史（复盘材料来自会话）
-    history = client.get("/api/chat/sim-1/history", params={"user_id": "u1"}).json()
+    history = client.get("/api/chat/sim-1/history").json()
     assert len(history["messages"]) == 2
     assert stored[0][0] == "sim-1" and stored[0][1] == "u1" and stored[0][2] == 1
 
@@ -631,7 +631,7 @@ def test_start_persists_and_next_turn_injects_config(make_fake_llm, monkeypatch)
     active_holder["config"] = _active()
     r2 = client.post(
         "/api/chat",
-        json={"message": "嗨，今天人真多", "thread_id": "sim-1", "user_id": "u1"},
+        json={"message": "嗨，今天人真多", "thread_id": "sim-1"},
     )
     assert r2.status_code == 200
     assert r2.json()["simulation"] is None
@@ -641,7 +641,7 @@ def test_start_persists_and_next_turn_injects_config(make_fake_llm, monkeypatch)
     assert "小雅" in fake.chat_inputs[-1][0].content
 
 
-def test_finish_persists_review_and_reads_back(make_fake_llm, monkeypatch):
+def test_finish_persists_review_and_reads_back(make_fake_llm, monkeypatch, account_client):
     make_fake_llm(
         structured={
             IntentResult: IntentResult(
@@ -651,7 +651,7 @@ def test_finish_persists_review_and_reads_back(make_fake_llm, monkeypatch):
         }
     )
     client, _ = _api_client(
-        monkeypatch,
+        monkeypatch, account_client,
         seed_thread="sim-2",
         seed_history=[
             ("user", "嘿，怎么称呼？"),
@@ -686,7 +686,7 @@ def test_finish_persists_review_and_reads_back(make_fake_llm, monkeypatch):
 
     response = client.post(
         "/api/chat",
-        json={"message": "结束练习", "thread_id": "sim-2", "user_id": "u1"},
+        json={"message": "结束练习", "thread_id": "sim-2"},
     )
 
     assert response.status_code == 200
@@ -698,12 +698,12 @@ def test_finish_persists_review_and_reads_back(make_fake_llm, monkeypatch):
     assert (thread_id, user_id) == ("sim-2", "u1")
     assert review["highlights"] == ["主动用场景破冰"]
 
-    listed = client.get("/api/chat/sim-2/simulations", params={"user_id": "u1"}).json()
+    listed = client.get("/api/chat/sim-2/simulations").json()
     assert listed[0]["status"] == "finished"
     assert listed[0]["review"]["goal_assessment"] == "开场自然"
 
 
-def test_mode_switch_updates_active_config(make_fake_llm, monkeypatch):
+def test_mode_switch_updates_active_config(make_fake_llm, monkeypatch, account_client):
     make_fake_llm(
         structured={
             IntentResult: IntentResult(
@@ -711,12 +711,12 @@ def test_mode_switch_updates_active_config(make_fake_llm, monkeypatch):
             ),
         }
     )
-    client, _ = _api_client(monkeypatch)
+    client, _ = _api_client(monkeypatch, account_client)
     switched_to = {}
 
     import app.api.chat as chat_api
 
-    def fake_update(thread_id, mode):
+    def fake_update(thread_id, user_id, mode):
         switched_to["mode"] = mode
 
     monkeypatch.setattr(chat_api, "load_active_simulation", lambda *_: _active(mode="immersive"))
@@ -724,7 +724,7 @@ def test_mode_switch_updates_active_config(make_fake_llm, monkeypatch):
 
     response = client.post(
         "/api/chat",
-        json={"message": "切换教练", "thread_id": "sim-3", "user_id": "u1"},
+        json={"message": "切换教练", "thread_id": "sim-3"},
     )
 
     assert response.status_code == 200
@@ -747,19 +747,21 @@ def test_simulation_store_lifecycle_and_single_active(chat_db):
     with pytest.raises(chat_store.SimulationExists):
         chat_store.store_simulation("sim-t", "u1", 1, _event())
 
-    active = chat_store.load_active_simulation("sim-t")
+    active = chat_store.load_active_simulation("sim-t", "u1")
     assert active["mode"] == "immersive" and "小雅" in active["persona"]
 
-    chat_store.update_simulation_mode("sim-t", "coach")
-    assert chat_store.load_active_simulation("sim-t")["mode"] == "coach"
+    chat_store.update_simulation_mode("sim-t", "u1", "coach")
+    chat_store.update_simulation_mode("sim-t", "intruder", "immersive")
+    assert chat_store.load_active_simulation("sim-t", "u1")["mode"] == "coach"
+    assert chat_store.load_active_simulation("sim-t", "intruder") is None
 
     # 归属不符的结束请求不生效
     chat_store.finish_simulation("sim-t", "intruder", None)
-    assert chat_store.load_active_simulation("sim-t") is not None
+    assert chat_store.load_active_simulation("sim-t", "u1") is not None
 
     review = {"goal_assessment": "开场自然"}
     chat_store.finish_simulation("sim-t", "u1", review)
-    assert chat_store.load_active_simulation("sim-t") is None
+    assert chat_store.load_active_simulation("sim-t", "u1") is None
 
     listed = chat_store.list_simulations("sim-t", "u1")
     assert [item.id for item in listed] == [stored.id]
@@ -771,16 +773,17 @@ def test_simulation_store_lifecycle_and_single_active(chat_db):
     with pytest.raises(ValueError):
         chat_store.store_simulation("sim-t", "u1", 1, {**_event(), "mode": "weird"})
     with pytest.raises(ValueError):
-        chat_store.update_simulation_mode("sim-t", "weird")
-    assert chat_store.list_simulations("missing", None) == []
+        chat_store.update_simulation_mode("sim-t", "u1", "weird")
+    with pytest.raises(chat_store.SessionNotFound):
+        chat_store.list_simulations("missing", None)
 
 
 def test_simulation_supports_anonymous_thread(chat_db):
     """匿名会话按 thread_id 归属，同样可以开始与结束模拟练习。"""
     chat_store.append_turn("sim-an", None, 0, "问", "答")  # 模拟轮正常落库，会话先存在
     chat_store.store_simulation("sim-an", None, 0, _event())
-    assert chat_store.load_active_simulation("sim-an") is not None
+    assert chat_store.load_active_simulation("sim-an", None) is not None
     chat_store.finish_simulation("sim-an", None, None)
-    assert chat_store.load_active_simulation("sim-an") is None
+    assert chat_store.load_active_simulation("sim-an", None) is None
     listed = chat_store.list_simulations("sim-an", None)
     assert listed[0].status == "finished"

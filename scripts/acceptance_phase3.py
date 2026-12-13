@@ -4,11 +4,11 @@
 
     uv run python scripts/acceptance_phase3.py
 
-链路：注册（首次使用 user_id，users 行自动建立）→ 聊天（REQ-01）→ 复盘（REQ-03）
+链路：注册临时账号（使用登录 Cookie）→ 聊天（REQ-01）→ 复盘（REQ-03）
 → 生成候选 Memory（REQ-08）→ 确认 → 二次聊天体现记忆 → 分析外部聊天（REQ-04）
 → 评分（REQ-05）→ 模拟练习（REQ-06）→ 成长轨迹（REQ-08 文字时间线）。
 
-每次运行使用全新 user_id（accept-<时间戳>），可重复执行；会调用真实模型，
+每次运行注册全新验收账号（accept_<随机标识>），可重复执行；会调用真实模型，
 产生的数据留在本机 talkmate 库。程序断言只检查结构化事实（状态码、存档 id、
 库内记录、程序渲染文案）；模型生成的回复仅打印供人工复核，不做措辞断言。
 """
@@ -17,6 +17,7 @@ import sys
 import uuid
 from datetime import datetime
 from pathlib import Path
+from secrets import token_urlsafe
 from zoneinfo import ZoneInfo
 
 # 兼容从项目根目录直接执行 uv run python scripts/acceptance_phase3.py。
@@ -36,11 +37,8 @@ from app.core.db import init_db
 from app.main import app
 from app.memory.store import get_memory, relevant_observations
 
-client = TestClient(app)
+client = TestClient(app, base_url="https://testserver", headers={"X-TalkMate-Request": "1"})
 NOW = datetime.now(ZoneInfo("Asia/Shanghai"))
-USER = f"accept-{NOW:%Y%m%d-%H%M%S}"
-# thread_id 是库级主键（不按用户隔离）：每次运行用独立线程名，模拟前端生成 UUID 的约定
-THREADS = {name: f"{USER}-{name}" for name in ("chat", "mem", "ext", "sim", "track")}
 
 results: list[tuple[str, bool]] = []
 
@@ -52,7 +50,7 @@ def check(name: str, ok: bool, detail: str = "") -> None:
 
 def chat(thread: str, message: str):
     response = client.post(
-        "/api/chat", json={"thread_id": thread, "user_id": USER, "message": message}
+        "/api/chat", json={"thread_id": thread, "message": message}
     )
     body = response.json()
     print(f"\n--- [{thread}] 用户：{message}")
@@ -61,10 +59,16 @@ def chat(thread: str, message: str):
     return response, body
 
 
-print(f"验收用户（本次运行即注册）：{USER}")
 init_db()
+username = f"accept_{uuid.uuid4().hex[:20]}"
+registered = client.post("/api/auth/register", json={"username": username, "password": token_urlsafe(24)})
+if registered.status_code != 201:
+    raise SystemExit(f"验收账号注册失败（HTTP {registered.status_code}）")
+USER = registered.json()["user_id"]
+THREADS = {name: f"{username}-{name}" for name in ("chat", "mem", "ext", "sim", "track")}
+print(f"验收用户（本次运行即注册）：{username}")
 
-# ① 注册 + ② 聊天（REQ-01：首次使用 user_id，users 行自动建立）
+# ① 注册 + ② 聊天（REQ-01）：注册已设置会话 Cookie
 print("\n===== ① 注册 + ② 聊天（REQ-01） =====")
 _, body = chat(
     THREADS["chat"],
@@ -83,7 +87,7 @@ check("chat_reviews 表可读回", len(list_reviews(THREADS["chat"], USER)) == 1
 print("\n===== ④ 生成候选 Memory（REQ-08） =====")
 candidate = body.get("memory_candidate")
 if candidate is None:
-    response = client.post(f"/api/chat/{THREADS['chat']}/memory/candidates", json={"user_id": USER})
+    response = client.post(f"/api/chat/{THREADS['chat']}/memory/candidates")
     record = (response.json() or {}).get("memory")
     if record:
         candidate = {
@@ -99,7 +103,7 @@ print("\n===== ⑤ 确认 Memory =====")
 if candidate:
     response = client.post(
         f"/api/memory/{candidate['memory_id']}/confirm",
-        json={"user_id": USER, "revision": candidate["revision"]},
+        json={"revision": candidate["revision"]},
     )
     status = (response.json().get("memory") or {}).get("status")
     check("确认后状态为 confirmed", status == "confirmed")
@@ -140,7 +144,7 @@ check("外部聊天分析完成并存档（带 id，来源 external_chat）",
       analysis.get("id") is not None and analysis.get("subject") == "external_chat")
 check("chat_analyses 表可读回", len(list_analyses(THREADS["ext"], USER)) >= 1)
 check("外部原文不落库（分析轮不写会话消息）",
-      client.get(f"/api/chat/{THREADS['ext']}/history", params={"user_id": USER}).json()["messages"] == [])
+      client.get(f"/api/chat/{THREADS['ext']}/history").json()["messages"] == [])
 
 # ⑧ 评分（REQ-05：用户主动索要的单次评分）
 print("\n===== ⑧ 沟通评分（REQ-05） =====")

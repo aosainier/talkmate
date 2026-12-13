@@ -357,18 +357,18 @@ def test_long_term_scores_from_injected_digest(make_graph):
 # ---------- API 层（内存桩：存档隔离，历史不落评分材料） ----------
 
 
-def _api_client(monkeypatch):
+def _api_client(monkeypatch, account_client, user_id="u1"):
     """与 test_analysis_flow 相同的内存会话桩。"""
-    from fastapi.testclient import TestClient
-
     from app.api import chat as chat_api
     from app.chat.store import SessionHistory, SessionNotFound, StoredMessage
     from app.main import app
 
     sessions = {}
 
-    def read_history(thread_id, user_id, *, limit=None):
+    def read_history(thread_id, user_id, *, limit=None, require_existing=False):
         if thread_id not in sessions:
+            if require_existing:
+                raise SessionNotFound
             return SessionHistory(revision=0, messages=[])
         owner, history = sessions[thread_id]
         if owner != user_id:
@@ -399,19 +399,22 @@ def _api_client(monkeypatch):
     monkeypatch.setattr(chat_api, "append_turn", append_turn)
     monkeypatch.setattr(chat_api, "relevant_observations", lambda *_: [])
     monkeypatch.setattr(chat_api, "load_score_digest", lambda *_: [])
-    return TestClient(app)
+    return account_client(app, user_id), sessions
 
 
-def test_score_archives_conclusion_but_not_history(make_fake_llm, monkeypatch):
+def test_score_archives_conclusion_but_not_history(make_fake_llm, monkeypatch, account_client):
     make_fake_llm(
         structured={**_analysis_intent(), **_scoring_feasible(), **_single_score()}
     )
-    client = _api_client(monkeypatch)
+    client, sessions = _api_client(monkeypatch, account_client)
     stored = []
 
     import app.api.chat as chat_api
 
     def fake_store_score(thread_id, user_id, revision, score):
+        from app.chat.store import SessionHistory
+
+        sessions[thread_id] = (user_id, SessionHistory(revision, []))
         stored.append((thread_id, user_id, revision, score))
         return StoredScore(
             id=7, thread_id=thread_id, scope=score["scope"], conclusion=score,
@@ -433,19 +436,19 @@ def test_score_archives_conclusion_but_not_history(make_fake_llm, monkeypatch):
 
     response = client.post(
         "/api/chat",
-        json={"message": "给这次聊天打个分", "thread_id": "sc-1", "user_id": "u1"},
+        json={"message": "给这次聊天打个分", "thread_id": "sc-1"},
     )
 
     assert response.status_code == 200
     body = response.json()
     assert body["score"]["scope"] == "single" and body["score"]["id"] == 7
     # 评分轮不写入会话历史
-    history = client.get("/api/chat/sc-1/history", params={"user_id": "u1"}).json()
+    history = client.get("/api/chat/sc-1/history").json()
     assert history["messages"] == []
     # 结论按归属存档；评分轮不落库所以存档版本仍是当前会话版本
     assert stored[0][0] == "sc-1" and stored[0][1] == "u1" and stored[0][2] == 0
     # GET 读回存档评分
-    listed = client.get("/api/chat/sc-1/scores", params={"user_id": "u1"}).json()
+    listed = client.get("/api/chat/sc-1/scores").json()
     assert [item["id"] for item in listed] == [7]
     assert listed[0]["scope"] == "single" and listed[0]["overall"] == 3.5
 
@@ -454,7 +457,11 @@ def test_anonymous_score_replies_without_archiving(make_fake_llm, monkeypatch):
     make_fake_llm(
         structured={**_analysis_intent(), **_scoring_feasible(), **_single_score()}
     )
-    client = _api_client(monkeypatch)
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    client = TestClient(app)
 
     import app.api.chat as chat_api
 
@@ -467,12 +474,11 @@ def test_anonymous_score_replies_without_archiving(make_fake_llm, monkeypatch):
         "/api/chat", json={"message": "给这次聊天打个分", "thread_id": "sc-2"}
     )
 
-    assert response.status_code == 200
-    assert response.json()["score"]["scope"] == "single"
-    assert response.json()["score"].get("id") is None
+    assert response.status_code == 401
 
 
-def test_long_term_uses_api_digest_and_archives(make_fake_llm, monkeypatch):
+
+def test_long_term_uses_api_digest_and_archives(make_fake_llm, monkeypatch, account_client):
     fake = make_fake_llm(
         structured={
             **_analysis_intent(),
@@ -480,7 +486,7 @@ def test_long_term_uses_api_digest_and_archives(make_fake_llm, monkeypatch):
             **_long_term_score(),
         }
     )
-    client = _api_client(monkeypatch)
+    client, _ = _api_client(monkeypatch, account_client)
     digest = [_digest_record("2026-11-25", 4.0) for _ in range(3)]
 
     import app.api.chat as chat_api
@@ -501,7 +507,7 @@ def test_long_term_uses_api_digest_and_archives(make_fake_llm, monkeypatch):
         "/api/chat",
         json={
             "message": "给我最近的沟通能力打个长期分",
-            "thread_id": "sc-3", "user_id": "u1",
+            "thread_id": "sc-3",
         },
     )
 
@@ -513,11 +519,11 @@ def test_long_term_uses_api_digest_and_archives(make_fake_llm, monkeypatch):
     assert "2026-11-25" in material
 
 
-def test_long_term_refusal_via_api_without_records(make_fake_llm, monkeypatch):
+def test_long_term_refusal_via_api_without_records(make_fake_llm, monkeypatch, account_client):
     make_fake_llm(
         structured={**_analysis_intent(), **_scoring_feasible(mode="long_term")}
     )
-    client = _api_client(monkeypatch)
+    client, _ = _api_client(monkeypatch, account_client)
 
     import app.api.chat as chat_api
 
@@ -530,7 +536,7 @@ def test_long_term_refusal_via_api_without_records(make_fake_llm, monkeypatch):
         "/api/chat",
         json={
             "message": "给我最近的沟通能力打个长期分",
-            "thread_id": "sc-4", "user_id": "u1",
+            "thread_id": "sc-4",
         },
     )
 
@@ -561,7 +567,8 @@ def test_score_store_round_trip_and_ownership(chat_db):
         chat_store.store_score("t-sc", "intruder", 1, score)
     with pytest.raises(ValueError):
         chat_store.store_score("t-sc", "u1", 1, {"scope": "未知范围"})
-    assert chat_store.list_scores("missing", None) == []
+    with pytest.raises(chat_store.SessionNotFound):
+        chat_store.list_scores("missing", None)
 
 
 def test_score_only_session_creates_skeleton_for_archiving(chat_db):

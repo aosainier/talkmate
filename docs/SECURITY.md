@@ -1,6 +1,6 @@
 # TalkMate 步骤 33 安全检查
 
-当前部署面向本机演示。Compose 的前端和后端绑定 `127.0.0.1`，PostgreSQL 通过容器内部网络提供服务。`user_id` 用于演示数据的归属校验。对外部署前，应先接入可验证的用户身份并由服务端确定归属。
+默认部署面向本机。Compose 的前端和后端绑定 `127.0.0.1`，PostgreSQL 通过容器内部网络提供服务。登录会话由后端验证，私人数据按会话对应的账号查询。聊天和记忆接口均需要登录。对外部署使用 HTTPS，并设置 `AUTH_COOKIE_SECURE=true`。
 
 ## 密钥轮换
 
@@ -40,7 +40,7 @@ docker compose exec backend python -c "from app.core.db import check_connection;
 
 ## 删除会话存档
 
-受信任的部署操作者可按一个具名用户和会话清理复盘、分析、评分和已结束的模拟练习。可在浏览器开发者工具的网络面板中，从该会话的历史请求地址获取 `thread_id` 和 `user_id`。
+受信任的部署操作者可按一个具名用户和会话清理复盘、分析、评分和已结束的模拟练习。用户可从该会话的历史请求地址获取 `thread_id`，从自己的 `GET /api/auth/me` 响应中获取 `user_id`，并将这两个标识告知操作者。
 
 Docker 部署时，先在项目根目录用下面的命令预览。直接运行后端时，可将 `docker compose exec backend python` 换为 `uv run --locked --offline python`。
 
@@ -48,7 +48,7 @@ Docker 部署时，先在项目根目录用下面的命令预览。直接运行�
 docker compose exec backend python -m scripts.delete_archives --user-id '用户标识' --thread-id '会话标识'
 ```
 
-核对范围后，在该命令末尾加上 `--apply`。命令会重新显示各类记录的数量，输入 `DELETE` 后永久删除本次预览对应的记录，并打印实际删除数量。会话历史、个人记忆、进行中的练习及预览后新增的存档保留。个人记忆可通过 `DELETE /api/memory/{memory_id}?user_id=用户标识` 单独删除。
+核对范围后，在该命令末尾加上 `--apply`。命令会重新显示各类记录的数量，输入 `DELETE` 后永久删除本次预览对应的记录，并打印实际删除数量。会话历史、个人记忆、进行中的练习及预览后新增的存档保留。个人记忆可通过 `DELETE /api/memory/{memory_id}` 由所有者登录后带 `X-TalkMate-Request: 1` 请求头单独删除。
 
 删除验证使用本机 PostgreSQL 的测试事务。通过聊天档案 API 读回测试数据，确认目标记录已消失、会话与其他归属的记录仍可读取。
 

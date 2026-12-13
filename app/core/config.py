@@ -46,10 +46,21 @@ class Settings(BaseSettings):
     # PostgreSQL 连接串可能包含密码，只有实际连接时才解包。
     database_url: SecretStr = SecretStr("")
 
+    # 本机旧版脚本可显式启用演示身份，对外使用时保持关闭。
+    allow_legacy_demo: bool = False
+    auth_cookie_secure: bool = False
+    # 仅在位于可信反向代理后时填写代理 IP 或 CIDR（逗号分隔）；为空时忽略 X-Forwarded-For。
+    trusted_proxy_ips: str = ""
+    # 聊天与流式接口按用户限流配置；max_requests <= 0 表示关闭。
+    chat_rate_limit_window_seconds: int = 60
+    chat_rate_limit_max_requests: int = 30
+    # 对外生产环境可设为 false 关闭 /docs、/redoc 与 /openapi.json。
+    expose_docs: bool = True
+
     # ---- 应用 ----
     app_name: str = "TalkMate"
-    # 允许跨域的前端来源，逗号分隔；"*" 仅限开发期，部署时收紧
-    cors_origins: str = "*"
+    # 同源前端不需要 CORS；跨域使用时填写可信的具体来源，以逗号分隔。
+    cors_origins: str = ""
 
     @property
     def active_api_key(self) -> str:

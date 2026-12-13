@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
+from uuid import NAMESPACE_OID, UUID, uuid5
 
 import psycopg
 from psycopg import sql
@@ -26,10 +27,31 @@ class SessionHistory:
 
     revision: int
     messages: list[StoredMessage]
+    regenerate_turn_id: UUID | None = None
+
+
+@dataclass(frozen=True)
+class StreamTurn:
+    assistant_id: int
+    replayable: bool
+    reply: str
+    legacy: bool = False
+
+
+def _legacy_turn_id(thread_id: str, assistant_id: int) -> UUID:
+    return uuid5(NAMESPACE_OID, f"talkmate:{thread_id}:{assistant_id}")
+
+
+@dataclass(frozen=True)
+class SessionSummary:
+    id: str
+    title: str
+    updated_at: datetime
+    candidate_id: UUID | None
 
 
 class SessionNotFound(RuntimeError):
-    """请求用户与该会话的归属不符。"""
+    """当前用户无法访问指定会话。"""
 
 
 class SessionChanged(RuntimeError):
@@ -40,19 +62,106 @@ class ChatStorageUnavailable(RuntimeError):
     """PostgreSQL 暂时无法读写会话。"""
 
 
+def list_sessions(user_id: str) -> list[SessionSummary]:
+    """查询当前账号的会话目录，以便从其他设备恢复。"""
+    try:
+        with get_connection() as connection:
+            rows = connection.execute(
+                """
+                SELECT s.thread_id, first_message.title,
+                       COALESCE(last_message.created_at, s.created_at) AS updated_at,
+                       candidate.id
+                FROM chat_sessions s
+                LEFT JOIN LATERAL (
+                    SELECT left(content, 120) AS title FROM chat_messages
+                    WHERE thread_id = s.thread_id AND role = 'user' ORDER BY id LIMIT 1
+                ) first_message ON TRUE
+                LEFT JOIN LATERAL (
+                    SELECT created_at FROM chat_messages
+                    WHERE thread_id = s.thread_id ORDER BY id DESC LIMIT 1
+                ) last_message ON TRUE
+                LEFT JOIN LATERAL (
+                    SELECT id FROM user_memory WHERE user_id = s.user_id AND thread_id = s.thread_id
+                      AND status = 'candidate' ORDER BY updated_at DESC, id DESC LIMIT 1
+                ) candidate ON TRUE
+                WHERE s.user_id = %s AND s.deleted_at IS NULL
+                ORDER BY updated_at DESC, s.thread_id
+                """,
+                (user_id,),
+            ).fetchall()
+    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
+        raise ChatStorageUnavailable from exc
+    return [
+        SessionSummary(thread_id, " ".join((title or "").split())[:24] or "新会话", updated_at, candidate_id)
+        for thread_id, title, updated_at, candidate_id in rows
+    ]
+
+
+def soft_delete_session(thread_id: str, user_id: str) -> None:
+    """标记本人的会话已删除，即使它的首轮消息尚未提交。"""
+    try:
+        with get_connection() as connection:
+            row = connection.execute(
+                """
+                INSERT INTO chat_sessions (thread_id, user_id, deleted_at)
+                VALUES (%s, %s, now())
+                ON CONFLICT (thread_id) DO UPDATE
+                    SET deleted_at = COALESCE(chat_sessions.deleted_at, EXCLUDED.deleted_at)
+                    WHERE chat_sessions.user_id = EXCLUDED.user_id
+                RETURNING thread_id
+                """,
+                (thread_id, user_id),
+            ).fetchone()
+            if row is None:
+                raise SessionNotFound
+    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
+        raise ChatStorageUnavailable from exc
+
+
+def _lock_live_session(
+    connection: psycopg.Connection, thread_id: str, user_id: str | None, *, create: bool = False,
+) -> int:
+    """串行化会话写入和软删除，可按需建立尚未保存的会话。"""
+    select = """
+        SELECT revision FROM chat_sessions
+        WHERE thread_id = %s AND user_id IS NOT DISTINCT FROM %s AND deleted_at IS NULL
+        FOR UPDATE
+    """
+    row = connection.execute(select, (thread_id, user_id)).fetchone()
+    if row is None and create:
+        if user_id is not None:
+            connection.execute("INSERT INTO users (id) VALUES (%s) ON CONFLICT (id) DO NOTHING", (user_id,))
+        connection.execute(
+            """
+            INSERT INTO chat_sessions (thread_id, user_id)
+            VALUES (%s, %s) ON CONFLICT (thread_id) DO NOTHING
+            """,
+            (thread_id, user_id),
+        )
+        row = connection.execute(select, (thread_id, user_id)).fetchone()
+    if row is None:
+        raise SessionNotFound
+    return row[0]
+
+
 def read_history(
-    thread_id: str, user_id: str | None, *, limit: int | None = CHAT_CONTEXT_LIMIT,
+    thread_id: str,
+    user_id: str | None,
+    *,
+    limit: int | None = CHAT_CONTEXT_LIMIT,
+    require_existing: bool = False,
 ) -> SessionHistory:
     """在同一快照读取会话版本和最近消息，显式传 None 时读取完整历史。"""
     try:
         with get_connection() as connection:
             rows = connection.execute(
                 """
-                SELECT s.user_id, s.revision, m.role, m.content
+                SELECT s.user_id, s.revision, m.role, m.content, m.stream_turn_id, m.id, s.deleted_at
                 FROM chat_sessions s
                 LEFT JOIN LATERAL (
-                    SELECT id, role, content FROM chat_messages
+                    SELECT id, role, content, stream_turn_id FROM chat_messages
                     WHERE thread_id = s.thread_id AND s.user_id IS NOT DISTINCT FROM %s
+                      AND s.deleted_at IS NULL
                     ORDER BY id DESC LIMIT %s
                 ) m ON TRUE
                 WHERE s.thread_id = %s
@@ -64,13 +173,19 @@ def read_history(
         raise ChatStorageUnavailable from exc
 
     if not rows:
+        if require_existing:
+            raise SessionNotFound
         return SessionHistory(revision=0, messages=[])
-    owner, revision, _, _ = rows[0]
-    if owner != user_id:
+    owner, revision, *_ = rows[0]
+    if owner != user_id or rows[0][6] is not None:
         raise SessionNotFound
+    turn_id = None
+    if user_id is not None and len(rows) >= 2 and rows[-2][2] == "user" and rows[-1][2] == "assistant":
+        turn_id = rows[-1][4] or _legacy_turn_id(thread_id, rows[-1][5])
     return SessionHistory(
         revision=revision,
-        messages=[StoredMessage(role, content) for _, _, role, content in rows if role is not None],
+        messages=[StoredMessage(role, content) for _, _, role, content, *_ in rows if role is not None],
+        regenerate_turn_id=turn_id,
     )
 
 
@@ -80,38 +195,42 @@ def append_turn(
     expected_revision: int,
     user_message: str,
     assistant_message: str,
+    *,
+    stream_turn_id: UUID | None = None,
+    stream_replaceable: bool = False,
+    replace_assistant_id: int | None = None,
+    replace_legacy: bool = False,
 ) -> int:
     """校验归属和会话版本后，在一个短事务内保存一问一答，返回新的会话版本号。"""
     try:
         with get_connection() as connection:
-            if user_id is not None:
-                connection.execute(
-                    "INSERT INTO users (id) VALUES (%s) ON CONFLICT (id) DO NOTHING",
-                    (user_id,),
-                )
-            connection.execute(
-                """
-                INSERT INTO chat_sessions (thread_id, user_id)
-                VALUES (%s, %s) ON CONFLICT (thread_id) DO NOTHING
-                """,
-                (thread_id, user_id),
-            )
-            owner, revision = connection.execute(
-                "SELECT user_id, revision FROM chat_sessions WHERE thread_id = %s FOR UPDATE",
-                (thread_id,),
-            ).fetchone()
-            if owner != user_id:
-                raise SessionNotFound
+            revision = _lock_live_session(connection, thread_id, user_id, create=True)
             if revision != expected_revision:
                 raise SessionChanged
 
-            connection.execute(
-                """
-                INSERT INTO chat_messages (thread_id, role, content)
-                VALUES (%s, 'user', %s), (%s, 'assistant', %s)
-                """,
-                (thread_id, user_message, thread_id, assistant_message),
-            )
+            if replace_assistant_id is None:
+                connection.execute(
+                    """
+                    INSERT INTO chat_messages (thread_id, role, content, stream_turn_id, stream_replaceable)
+                    VALUES (%s, 'user', %s, NULL, FALSE), (%s, 'assistant', %s, %s, %s)
+                    """,
+                    (thread_id, user_message, thread_id, assistant_message, stream_turn_id, stream_replaceable),
+                )
+            else:
+                updated = connection.execute(
+                    """
+                    UPDATE chat_messages SET content = %s, stream_turn_id = %s, created_at = now()
+                    WHERE thread_id = %s AND id = %s AND stream_turn_id IS NOT DISTINCT FROM %s
+                      AND role = 'assistant' AND stream_replaceable = %s
+                      AND id = (SELECT max(id) FROM chat_messages WHERE thread_id = %s)
+                    """,
+                    (
+                        assistant_message, stream_turn_id, thread_id, replace_assistant_id,
+                        None if replace_legacy else stream_turn_id, stream_replaceable, thread_id,
+                    ),
+                )
+                if updated.rowcount != 1:
+                    raise SessionChanged
             new_revision = connection.execute(
                 """
                 UPDATE chat_sessions SET revision = revision + 1
@@ -122,6 +241,64 @@ def append_turn(
     except (DatabaseNotConfiguredError, psycopg.Error) as exc:
         raise ChatStorageUnavailable from exc
     return new_revision[0]
+
+
+def stream_turn(
+    thread_id: str, user_id: str, revision: int, turn_id: UUID, message: str, *, allow_protected: bool = False
+) -> StreamTurn | None:
+    """Check the logical turn ID against the owned session and its last committed pair."""
+    try:
+        with get_connection() as connection:
+            row = connection.execute(
+                """
+                SELECT s.revision, a.id, a.stream_replaceable,
+                       a.id = (SELECT max(id) FROM chat_messages WHERE thread_id = s.thread_id),
+                       previous.content, a.content, s.deleted_at
+                FROM chat_sessions s
+                LEFT JOIN chat_messages a ON a.thread_id = s.thread_id AND a.stream_turn_id = %s
+                    AND s.deleted_at IS NULL
+                LEFT JOIN LATERAL (
+                    SELECT content FROM chat_messages WHERE thread_id = s.thread_id
+                    AND id < a.id AND role = 'user' ORDER BY id DESC LIMIT 1
+                ) previous ON TRUE
+                WHERE s.thread_id = %s AND s.user_id = %s
+                """,
+                (turn_id, thread_id, user_id),
+            ).fetchone()
+            if row is not None and row[6] is not None:
+                raise SessionNotFound
+            if row is not None and row[0] == revision and row[1] is None and allow_protected:
+                # Older JSON replies have no turn id. Resolve only the latest owned pair.
+                legacy = connection.execute(
+                    """
+                    SELECT m.id, m.role, m.content, m.stream_turn_id
+                    FROM chat_sessions s JOIN chat_messages m ON m.thread_id = s.thread_id
+                    WHERE s.thread_id = %s AND s.user_id = %s AND s.revision = %s
+                      AND s.deleted_at IS NULL
+                    ORDER BY m.id DESC LIMIT 2
+                    """,
+                    (thread_id, user_id, revision),
+                ).fetchall()
+                if len(legacy) == 2:
+                    (last_id, last_role, last_reply, last_turn), (_, prior_role, prior_text, _) = legacy
+                    if (last_role == "assistant" and prior_role == "user" and last_turn is None
+                            and prior_text == message and turn_id == _legacy_turn_id(thread_id, last_id)):
+                        return StreamTurn(last_id, False, last_reply, legacy=True)
+    except (DatabaseNotConfiguredError, psycopg.Error) as exc:
+        raise ChatStorageUnavailable from exc
+
+    if row is None:
+        if revision != 0:
+            raise SessionChanged
+        return None
+    current_revision, assistant_id, replaceable, latest, original, reply, _ = row
+    if current_revision != revision:
+        raise SessionChanged
+    if assistant_id is None:
+        return None
+    if not latest or original != message or (not replaceable and not allow_protected):
+        raise SessionChanged
+    return StreamTurn(assistant_id, replaceable, reply)
 
 
 @dataclass(frozen=True)
@@ -146,12 +323,7 @@ def store_review(
     """把结构化复盘存档到会话名下（REQ-03"复盘结果可存档"）。"""
     try:
         with get_connection() as connection:
-            owner = connection.execute(
-                "SELECT user_id FROM chat_sessions WHERE thread_id = %s",
-                (thread_id,),
-            ).fetchone()
-            if owner is None or owner[0] != user_id:
-                raise SessionNotFound
+            _lock_live_session(connection, thread_id, user_id)
             row = connection.execute(
                 """
                 INSERT INTO chat_reviews
@@ -189,7 +361,7 @@ def _list_archive_rows(
             ORDER BY a.id DESC
             LIMIT %s OFFSET %s
         ) page ON TRUE
-        WHERE s.thread_id = %s
+        WHERE s.thread_id = %s AND s.deleted_at IS NULL
         ORDER BY page.id DESC
     """).format(
         columns=sql.SQL(", ").join(sql.Identifier(column) for column in columns),
@@ -200,7 +372,7 @@ def _list_archive_rows(
             rows = connection.execute(statement, (user_id, limit, offset, thread_id)).fetchall()
     except (DatabaseNotConfiguredError, psycopg.Error) as exc:
         raise ChatStorageUnavailable from exc
-    if rows and rows[0][0] != user_id:
+    if not rows or rows[0][0] != user_id:
         raise SessionNotFound
     return [row[1:] for row in rows if row[1] is not None]
 
@@ -244,28 +416,7 @@ def store_analysis(
         raise ValueError(f"未知的分析来源：{source}")
     try:
         with get_connection() as connection:
-            owner = connection.execute(
-                "SELECT user_id FROM chat_sessions WHERE thread_id = %s",
-                (thread_id,),
-            ).fetchone()
-            if owner is None:
-                connection.execute(
-                    "INSERT INTO users (id) VALUES (%s) ON CONFLICT (id) DO NOTHING",
-                    (user_id,),
-                )
-                connection.execute(
-                    """
-                    INSERT INTO chat_sessions (thread_id, user_id)
-                    VALUES (%s, %s) ON CONFLICT (thread_id) DO NOTHING
-                    """,
-                    (thread_id, user_id),
-                )
-                owner = connection.execute(
-                    "SELECT user_id FROM chat_sessions WHERE thread_id = %s",
-                    (thread_id,),
-                ).fetchone()
-            if owner is None or owner[0] != user_id:
-                raise SessionNotFound
+            _lock_live_session(connection, thread_id, user_id, create=True)
             row = connection.execute(
                 """
                 INSERT INTO chat_analyses
@@ -325,28 +476,7 @@ def store_score(
         raise ValueError(f"未知的评分范围：{scope}")
     try:
         with get_connection() as connection:
-            owner = connection.execute(
-                "SELECT user_id FROM chat_sessions WHERE thread_id = %s",
-                (thread_id,),
-            ).fetchone()
-            if owner is None:
-                connection.execute(
-                    "INSERT INTO users (id) VALUES (%s) ON CONFLICT (id) DO NOTHING",
-                    (user_id,),
-                )
-                connection.execute(
-                    """
-                    INSERT INTO chat_sessions (thread_id, user_id)
-                    VALUES (%s, %s) ON CONFLICT (thread_id) DO NOTHING
-                    """,
-                    (thread_id, user_id),
-                )
-                owner = connection.execute(
-                    "SELECT user_id FROM chat_sessions WHERE thread_id = %s",
-                    (thread_id,),
-                ).fetchone()
-            if owner is None or owner[0] != user_id:
-                raise SessionNotFound
+            _lock_live_session(connection, thread_id, user_id, create=True)
             row = connection.execute(
                 """
                 INSERT INTO chat_scores
@@ -393,10 +523,10 @@ def load_score_digest(user_id: str) -> list[dict]:
         with get_connection() as connection:
             rows = connection.execute(
                 """
-                SELECT conclusion, created_at
-                FROM chat_scores
-                WHERE user_id = %s AND scope = 'single'
-                ORDER BY id DESC
+                SELECT a.conclusion, a.created_at
+                FROM chat_scores a JOIN chat_sessions s USING (thread_id)
+                WHERE a.user_id = %s AND a.scope = 'single' AND s.deleted_at IS NULL
+                ORDER BY a.id DESC
                 LIMIT %s
                 """,
                 (user_id, _SCORE_DIGEST_LIMIT),
@@ -460,6 +590,7 @@ def store_simulation(
         raise ValueError(f"未知的模拟模式：{mode}")
     try:
         with get_connection() as connection:
+            _lock_live_session(connection, thread_id, user_id)
             active = connection.execute(
                 """
                 SELECT id FROM simulations
@@ -474,13 +605,13 @@ def store_simulation(
                 INSERT INTO simulations
                     (thread_id, user_id, source_revision, scenario_type,
                      scenario, persona, user_role, goal, mode, status)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'active')
+                SELECT thread_id, user_id, %s, %s, %s, %s, %s, %s, %s, 'active'
+                FROM chat_sessions
+                WHERE thread_id = %s AND user_id IS NOT DISTINCT FROM %s
                 RETURNING id, thread_id, scenario_type, scenario, persona,
                           user_role, goal, mode, status, review, created_at, finished_at
                 """,
                 (
-                    thread_id,
-                    user_id,
                     source_revision,
                     event["scenario_type"],
                     event["scenario"],
@@ -488,26 +619,31 @@ def store_simulation(
                     event.get("user_role", ""),
                     event.get("goal", ""),
                     mode,
+                    thread_id,
+                    user_id,
                 ),
             ).fetchone()
+            if row is None:
+                raise SessionNotFound
     except (DatabaseNotConfiguredError, psycopg.Error) as exc:
         raise ChatStorageUnavailable from exc
     return StoredSimulation(*row)
 
 
-def load_active_simulation(thread_id: str) -> dict | None:
-    """读取会话进行中的模拟配置；调用方（API 层）已先校验会话归属。"""
+def load_active_simulation(thread_id: str, user_id: str | None) -> dict | None:
+    """读取当前用户会话进行中的模拟配置。"""
     try:
         with get_connection() as connection:
             row = connection.execute(
                 """
-                SELECT id, scenario_type, scenario, persona, user_role, goal, mode
-                FROM simulations
-                WHERE thread_id = %s AND status = 'active'
-                ORDER BY id DESC
+                SELECT a.id, a.scenario_type, a.scenario, a.persona, a.user_role, a.goal, a.mode
+                FROM simulations a JOIN chat_sessions s USING (thread_id)
+                WHERE a.thread_id = %s AND a.user_id IS NOT DISTINCT FROM %s
+                  AND a.status = 'active' AND s.deleted_at IS NULL
+                ORDER BY a.id DESC
                 LIMIT 1
                 """,
-                (thread_id,),
+                (thread_id, user_id),
             ).fetchone()
     except (DatabaseNotConfiguredError, psycopg.Error) as exc:
         raise ChatStorageUnavailable from exc
@@ -517,7 +653,7 @@ def load_active_simulation(thread_id: str) -> dict | None:
     return dict(zip(keys, row))
 
 
-def update_simulation_mode(thread_id: str, mode: str) -> None:
+def update_simulation_mode(thread_id: str, user_id: str | None, mode: str) -> None:
     """切换进行中练习的模式（immersive <-> coach）。"""
     if mode not in ("immersive", "coach"):
         raise ValueError(f"未知的模拟模式：{mode}")
@@ -525,10 +661,14 @@ def update_simulation_mode(thread_id: str, mode: str) -> None:
         with get_connection() as connection:
             connection.execute(
                 """
-                UPDATE simulations SET mode = %s
-                WHERE thread_id = %s AND status = 'active'
+                UPDATE simulations a SET mode = %s
+                WHERE a.thread_id = %s AND a.user_id IS NOT DISTINCT FROM %s AND a.status = 'active'
+                  AND EXISTS (
+                      SELECT 1 FROM chat_sessions s
+                      WHERE s.thread_id = a.thread_id AND s.deleted_at IS NULL FOR UPDATE
+                  )
                 """,
-                (mode, thread_id),
+                (mode, thread_id, user_id),
             )
     except (DatabaseNotConfiguredError, psycopg.Error) as exc:
         raise ChatStorageUnavailable from exc
@@ -540,13 +680,15 @@ def finish_simulation(thread_id: str, user_id: str | None, review: dict | None) 
         with get_connection() as connection:
             connection.execute(
                 """
-                UPDATE simulations
+                UPDATE simulations a
                 SET status = 'finished', review = %s, finished_at = now()
-                WHERE thread_id = %s AND status = 'active'
-                    AND (CAST(%s AS TEXT) IS NULL
-                         OR user_id IS NOT DISTINCT FROM CAST(%s AS TEXT))
+                WHERE a.thread_id = %s AND a.user_id IS NOT DISTINCT FROM %s AND a.status = 'active'
+                  AND EXISTS (
+                      SELECT 1 FROM chat_sessions s
+                      WHERE s.thread_id = a.thread_id AND s.deleted_at IS NULL FOR UPDATE
+                  )
                 """,
-                (Jsonb(review) if review is not None else None, thread_id, user_id, user_id),
+                (Jsonb(review) if review is not None else None, thread_id, user_id),
             )
     except (DatabaseNotConfiguredError, psycopg.Error) as exc:
         raise ChatStorageUnavailable from exc
@@ -589,15 +731,17 @@ def load_growth_timeline(user_id: str) -> list[dict]:
             ).fetchall()
             score_rows = connection.execute(
                 """
-                SELECT created_at, scope, conclusion FROM chat_scores
-                WHERE user_id = %s ORDER BY created_at DESC LIMIT %s
+                SELECT a.created_at, a.scope, a.conclusion
+                FROM chat_scores a JOIN chat_sessions s USING (thread_id)
+                WHERE a.user_id = %s AND s.deleted_at IS NULL ORDER BY a.created_at DESC LIMIT %s
                 """,
                 (user_id, _GROWTH_PER_KIND),
             ).fetchall()
             simulation_rows = connection.execute(
                 """
-                SELECT created_at, scenario_type, mode, status, review FROM simulations
-                WHERE user_id = %s ORDER BY created_at DESC LIMIT %s
+                SELECT a.created_at, a.scenario_type, a.mode, a.status, a.review
+                FROM simulations a JOIN chat_sessions s USING (thread_id)
+                WHERE a.user_id = %s AND s.deleted_at IS NULL ORDER BY a.created_at DESC LIMIT %s
                 """,
                 (user_id, _GROWTH_PER_KIND),
             ).fetchall()

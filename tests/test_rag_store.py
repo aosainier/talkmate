@@ -64,6 +64,31 @@ def test_normalized_and_legacy_embeddings_rank_together(knowledge_db, monkeypatc
     assert [hit.score for hit in hits] == pytest.approx([1.0, 0.6])
 
 
+def test_parent_schema_upgrade_keeps_existing_knowledge(fresh_schema_db, monkeypatch):
+    monkeypatch.setattr(store, "get_connection", fresh_schema_db)
+    vector = [1.0] + [0.0] * 1023
+    model = store.get_settings().embedding_model
+    db.init_db()
+    with fresh_schema_db() as connection:
+        connection.execute("ALTER TABLE knowledge_chunks DROP COLUMN parent_section_id")
+        connection.execute("DROP TABLE knowledge_sections")
+        document_pk, = connection.execute(
+            "INSERT INTO knowledge_documents (doc_id, title) VALUES ('legacy', '旧文档') RETURNING id"
+        ).fetchone()
+        connection.execute(
+            """
+            INSERT INTO knowledge_chunks (document_pk, chunk_index, content, embedding, dim, embed_model)
+            VALUES (%s, 0, '旧正文', %s, 1024, %s)
+            """,
+            (document_pk, Jsonb(vector), model),
+        )
+
+    db.init_db()
+    monkeypatch.setattr(store, "embed_query", lambda _: vector)
+    hit, = store.search_knowledge("测试关键词")
+    assert (hit.doc_id, hit.content, hit.context, hit.parent_content) == ("legacy", "旧正文", "旧正文", None)
+
+
 def test_ingest_round_trip_and_replaces_existing_chunks(fresh_schema_db, tmp_path, fake_embedder, monkeypatch):
     monkeypatch.setattr(store, "get_connection", fresh_schema_db)
     file = tmp_path / "opening.md"
@@ -173,7 +198,8 @@ def test_tool_loop_writes_a_gap_to_postgres(knowledge_db, make_graph, monkeypatc
 
 
 def test_ingest_never_writes_if_a_later_embedding_batch_fails(tmp_path, monkeypatch, fake_embedder):
-    (tmp_path / "opening.md").write_text("甲" * 5000, encoding="utf-8")
+    # 需要超过十个子块才能触发第二次向量化请求。
+    (tmp_path / "opening.md").write_text("甲" * 5500, encoding="utf-8")
     client = Mock()
     client.embed_documents.side_effect = [fake_embedder.embed_texts(["片段"] * 10), []]
     monkeypatch.setattr(store, "init_db", Mock())

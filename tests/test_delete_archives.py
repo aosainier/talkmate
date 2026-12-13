@@ -1,7 +1,6 @@
 """用本机 PostgreSQL 测试事务验证存档清理的范围、回滚和确认。"""
 
 import pytest
-from fastapi.testclient import TestClient
 
 from app.chat import store
 from app.main import create_app
@@ -34,7 +33,7 @@ def _seed_archives(thread_id, owner):
     }
 
 
-def test_delete_previewed_archives_preserves_history_memory_and_other_sessions(chat_db):
+def test_delete_previewed_archives_preserves_history_memory_and_other_sessions(chat_db, account_client):
     owner, thread_id = "archive-owner", "target-thread"
     expected = _seed_archives(thread_id, owner)
     same_owner_ids = _seed_archives("other-thread", owner)
@@ -62,21 +61,21 @@ def test_delete_previewed_archives_preserves_history_memory_and_other_sessions(c
     assert store.delete_archives(thread_id, owner, selected) == dict.fromkeys(expected, 1)
     assert store.delete_archives(thread_id, owner, selected) == dict.fromkeys(expected, 0)
 
-    with TestClient(create_app()) as client:
-        denied = client.delete(f"/api/chat/{thread_id}/reviews", params={"user_id": owner})
+    with account_client(create_app(), owner) as client:
+        denied = client.delete(f"/api/chat/{thread_id}/reviews")
         assert denied.status_code == 405
         for kind, remaining_ids in (
             ("reviews", [late_review]), ("analyses", []),
             ("scores", []), ("simulations", [active_simulation]),
         ):
-            response = client.get(f"/api/chat/{thread_id}/{kind}", params={"user_id": owner})
+            response = client.get(f"/api/chat/{thread_id}/{kind}")
             assert response.status_code == 200
             assert [row["id"] for row in response.json()] == remaining_ids
 
-        history = client.get(f"/api/chat/{thread_id}/history", params={"user_id": owner})
+        history = client.get(f"/api/chat/{thread_id}/history")
         assert history.status_code == 200
         assert [row["content"] for row in history.json()["messages"]] == ["验收问题", "验收回复"]
-        retained = client.get(f"/api/memory/{memory.id}", params={"user_id": owner})
+        retained = client.get(f"/api/memory/{memory.id}")
         assert retained.status_code == 200
         assert retained.json()["memory"]["observation"] == "先梳理发言要点。"
 

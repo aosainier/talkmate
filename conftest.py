@@ -7,18 +7,20 @@
 from contextlib import contextmanager
 from functools import partial
 from hashlib import shake_256
+from secrets import token_urlsafe
 from unittest.mock import Mock
 from uuid import uuid4
 
 import psycopg
 import pytest
+from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 
 from app.agent.graph import build_graph
 from app.agent.intent import INTENT_NORMAL, IntentResult
-from app.core import db
+from app.core import auth, db
 from app.rag.embedder import EMBEDDING_DIMENSIONS, embed_query
 
 
@@ -36,6 +38,35 @@ class FakeEmbedder:
             digest = shake_256(text.encode("utf-8")).digest(EMBEDDING_DIMENSIONS)
             vectors.append([1 / 32 if byte & 1 else -1 / 32 for byte in digest])
         return vectors
+
+
+@pytest.fixture
+def account_client(monkeypatch):
+    """Attach a synthetic session cookie, keeping request authentication and write checks active."""
+    from app.api.auth import SESSION_COOKIE
+
+    accounts = {}
+    monkeypatch.setattr(auth, "find_session", accounts.get)
+
+    def signed_in(app, user_id):
+        token = token_urlsafe(32)
+        accounts[token] = auth.Account(user_id=user_id, username=user_id)
+        return TestClient(app, cookies={SESSION_COOKIE: token}, headers={"X-TalkMate-Request": "1"})
+
+    return signed_in
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_limiters():
+    """每个用例前重置内存限流窗口，避免用例间互相触发 429。"""
+    from app.api import auth as auth_api
+    from app.api import chat as chat_api
+
+    auth_api._attempts.clear()
+    chat_api._chat_attempts.clear()
+    yield
+    auth_api._attempts.clear()
+    chat_api._chat_attempts.clear()
 
 
 @pytest.fixture(autouse=True)

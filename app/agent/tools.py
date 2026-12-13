@@ -66,6 +66,13 @@ def validate_tool_call(request: ToolCallRequest, execute):
     )
 
 
+async def validate_tool_call_async(request: ToolCallRequest, execute):
+    checked = validate_tool_call(request, lambda permitted: permitted)
+    if isinstance(checked, ToolMessage):
+        return checked
+    return await execute(checked)
+
+
 def tool_failure_message(error: Exception) -> str:
     """只把通用故障信息送回模型，诊断日志保留异常类型。"""
     logger.warning("工具执行失败", extra={"error_type": type(error).__name__})
@@ -126,7 +133,7 @@ def query_communication_knowledge(topic: str) -> tuple[str, dict[str, str | list
         logger.warning("公共案例检索暂不可用，继续使用本轮知识检索结果。")
         case_hints = []
     if hits:
-        content = "\n\n".join(f"来源：《{hit.title}》\n{hit.content}" for hit in hits)
+        content = "\n\n".join(f"来源：《{hit.title}》\n{hit.context}" for hit in hits)
     else:
         content = f"知识库中暂无『{cleaned}』相关条目。"
     if case_hints:

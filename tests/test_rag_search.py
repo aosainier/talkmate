@@ -25,10 +25,10 @@ def _mock_candidates(monkeypatch, module, *batches):
 
 def test_search_orders_by_cosine_and_filters_invalid_vectors(monkeypatch):
     conn, _ = _mock_candidates(monkeypatch, store, [
-        ("long", "长向量", None, 0, "普通匹配", _vector(20.0, 20.0), False),
-        ("zero", "零向量", None, 0, "无效", _vector(0.0, 0.0), False),
-        ("aligned", "同向量", None, 0, "最佳匹配", _vector(1.0, 0.0), True),
-        ("orthogonal", "正交向量", None, 0, "无关", _vector(0.0, 1.0), True),
+        ("long", "长向量", None, 0, "普通匹配", _vector(20.0, 20.0), False, None, None),
+        ("zero", "零向量", None, 0, "无效", _vector(0.0, 0.0), False, None, None),
+        ("aligned", "同向量", None, 0, "最佳匹配", _vector(1.0, 0.0), True, None, None),
+        ("orthogonal", "正交向量", None, 0, "无关", _vector(0.0, 1.0), True, None, None),
     ])
     embedder = Mock()
     embedder.embed_texts.return_value = [_vector(2.0, 0.0)]
@@ -44,14 +44,18 @@ def test_search_orders_by_cosine_and_filters_invalid_vectors(monkeypatch):
 
 def test_precise_knowledge_search_finds_best_hit_after_first_500_candidates(monkeypatch):
     lower = _vector(0.8, 0.6)
-    first = [("older", "第一批", None, i, "片段", lower, True) for i in range(500)]
-    second = [("best", "第二批", None, 0, "最佳片段", _vector(3.0, 0.0), False)]
+    first = [("older", "第一批", None, i, "片段", lower, True, 1, "父块正文") for i in range(500)]
+    second = [
+        ("older", "第一批", None, 500, "同父块更匹配的片段", _vector(0.9, 0.4), False, 1, "父块正文"),
+        ("best", "第二批", None, 0, "最佳片段", _vector(3.0, 0.0), False, 2, "另一父块"),
+    ]
     _, cursor = _mock_candidates(monkeypatch, store, first, second)
     monkeypatch.setattr(store, "embed_query", lambda _: _vector(1.0, 0.0))
 
     hits = store.search_knowledge("关键词", top_k=2)
 
-    assert [(hit.doc_id, hit.chunk_index) for hit in hits] == [("best", 0), ("older", 0)]
+    assert [(hit.doc_id, hit.chunk_index) for hit in hits] == [("best", 0), ("older", 500)]
+    assert [hit.context for hit in hits] == ["另一父块", "父块正文"]
     assert cursor.fetchmany.call_args_list == [call(500)] * 3
 
 
@@ -83,7 +87,7 @@ def test_same_topic_is_embedded_once_across_knowledge_and_case_search(fake_embed
     fake_embedder.embedded_texts.clear()
 
     _mock_candidates(monkeypatch, store, [
-        ("doc", "标题", None, 0, "知识片段", _vector(1.0, 0.0), True),
+        ("doc", "标题", None, 0, "知识片段", _vector(1.0, 0.0), True, None, None),
     ])
     assert len(store.search_knowledge("冷场")) == 1
 

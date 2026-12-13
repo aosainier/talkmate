@@ -3,7 +3,6 @@
 from uuid import uuid4
 
 import pytest
-from fastapi.testclient import TestClient
 
 from app.agent.memory import CandidateObservation, MemoryExtraction, extract_observation, get_memory_review_graph
 from app.chat import store as chat_store
@@ -54,7 +53,7 @@ def test_confirmed_memory_index_covers_owner_and_topic_order(memory_db):
     assert "status = 'confirmed'" in predicate
 
 
-def test_memory_review_persists_only_confirmed_context(memory_db, make_fake_llm):
+def test_memory_review_persists_only_confirmed_context(memory_db, make_fake_llm, account_client):
     user_id = "owner"
     source = "feedback"
     phrase = "我在会议前习惯先列要点。"
@@ -64,50 +63,47 @@ def test_memory_review_persists_only_confirmed_context(memory_db, make_fake_llm)
     fake = make_fake_llm(structured={MemoryExtraction: MemoryExtraction(candidate=candidate)})
     chat_store.append_turn(source, user_id, 0, phrase, "这样可以帮助你理清表达顺序。")
     proposal_url = f"/api/chat/{source}/memory/candidates"
-    owner = {"user_id": user_id}
-    other = {"user_id": "another"}
-
-    with TestClient(app) as client:
-        assert client.post(proposal_url, json=other).status_code == 404
+    with account_client(app, user_id) as client, account_client(app, "another") as other:
+        assert other.post(proposal_url).status_code == 404
         assert fake.structured_calls.get(MemoryExtraction, 0) == 0
-        response = client.post(proposal_url, json=owner)
+        response = client.post(proposal_url)
         assert response.status_code == 200
         proposed = response.json()
         record = proposed["memory"]
         assert record["status"] == "candidate"
         assert "请确认" in proposed["prompt"]
-        assert client.post(proposal_url, json=owner).json()["memory"]["id"] == record["id"]
+        assert client.post(proposal_url).json()["memory"]["id"] == record["id"]
         assert fake.structured_calls[MemoryExtraction] == 1
-        assert client.get("/api/memory", params=owner).json() == []
+        assert client.get("/api/memory").json() == []
         address = f"/api/memory/{record['id']}"
 
         get_memory_review_graph.cache_clear()
-        assert client.get(address, params=owner).json() == proposed
-        assert client.get(address, params=other).status_code == 404
-        assert client.post(f"{address}/confirm", json={**other, "revision": 0}).status_code == 404
+        assert client.get(address).json() == proposed
+        assert other.get(address).status_code == 404
+        assert other.post(f"{address}/confirm", json={"revision": 0}).status_code == 404
 
         rejected = client.post(f"{address}/reject", json={
-            **owner, "revision": 0, "reason": "我只在主持时这么做。",
+            "revision": 0, "reason": "我只在主持时这么做。",
         })
         assert rejected.status_code == 200
         assert rejected.json()["memory"]["status"] == "rejected"
         assert "真实想法" in rejected.json()["prompt"]
-        assert client.post(f"{address}/confirm", json={**owner, "revision": 1}).status_code == 409
-        assert client.get("/api/memory", params=owner).json() == []
+        assert client.post(f"{address}/confirm", json={"revision": 1}).status_code == 409
+        assert client.get("/api/memory").json() == []
 
         edited = client.post(f"{address}/modify", json={
-            **owner, "revision": 1, "observation": correction, "topic": "主持会议",
+            "revision": 1, "observation": correction, "topic": "主持会议",
             "reason": "当时我是会议主持人。",
         })
         assert edited.status_code == 200
         assert edited.json()["memory"]["status"] == "candidate"
         assert edited.json()["memory"]["kind"] == "learning_case"
         assert "个人学习案例" in edited.json()["prompt"]
-        assert client.get("/api/memory", params=owner).json() == []
-        assert client.post(f"{address}/confirm", json={**owner, "revision": 0}).status_code == 409
+        assert client.get("/api/memory").json() == []
+        assert client.post(f"{address}/confirm", json={"revision": 0}).status_code == 409
         edited_version = edited.json()["memory"]["revision"]
 
-        confirmed = client.post(f"{address}/confirm", json={**owner, "revision": edited_version})
+        confirmed = client.post(f"{address}/confirm", json={"revision": edited_version})
         assert confirmed.status_code == 200
         saved = confirmed.json()["memory"]
         assert saved["status"] == "confirmed"
@@ -117,20 +113,20 @@ def test_memory_review_persists_only_confirmed_context(memory_db, make_fake_llm)
         assert saved["revision_history"][0]["observation"] == original
         assert saved["revision_history"][1]["topic"] == "会议"
         assert saved["revision_history"][1]["reason"] == "当时我是会议主持人。"
-        assert client.get("/api/memory", params=owner).json() == [saved]
-        assert client.get("/api/memory", params=other).json() == []
+        assert client.get("/api/memory").json() == [saved]
+        assert other.get("/api/memory").json() == []
 
-        def say(thread, speaker, message):
-            return client.post("/api/chat", json={
-                "thread_id": thread, "user_id": speaker, "message": message,
+        def say(speaker, thread, message):
+            return speaker.post("/api/chat", json={
+                "thread_id": thread, "message": message,
             })
 
-        assert say("next", user_id, "我下周要主持会议").status_code == 200
+        assert say(client, "next", "我下周要主持会议").status_code == 200
         assert correction in fake.chat_inputs[-1][0].content
         assert original not in fake.chat_inputs[-1][0].content
-        assert say("different-topic", user_id, "怎么练习开场？").status_code == 200
+        assert say(client, "different-topic", "怎么练习开场？").status_code == 200
         assert correction not in fake.chat_inputs[-1][0].content
-        assert say("other-thread", other["user_id"], "我下周要主持会议").status_code == 200
+        assert say(other, "other-thread", "我下周要主持会议").status_code == 200
         assert correction not in fake.chat_inputs[-1][0].content
 
 

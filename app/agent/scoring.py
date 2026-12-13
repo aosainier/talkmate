@@ -25,7 +25,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel
 
 from app.agent.analysis import Dimension
-from app.core.llm import get_llm
+from app.core.llm import get_llm, without_thinking_for_simple_request
 
 ScoreScope = Literal["single", "long_term"]
 
@@ -108,7 +108,7 @@ def generate_chat_score(
     else:
         material_text = transcript or ""
         source_note = "材料是一次完整的对话记录。"
-    result = get_llm().with_structured_output(ChatScore).invoke(
+    result = without_thinking_for_simple_request(get_llm()).with_structured_output(ChatScore).invoke(
         [
             SystemMessage(content=_SCORE_PROMPT),
             HumanMessage(content=f"评分材料：\n{material_text}\n\n{source_note}"),
@@ -179,7 +179,7 @@ def long_term_refusal(count: int) -> str:
 def degraded_score(transcript: str) -> str:
     """结构化评分不可用时的文本降级：一次普通生成，不给分数。"""
     try:
-        response = get_llm().invoke(
+        response = without_thinking_for_simple_request(get_llm()).invoke(
             [
                 SystemMessage(content=_DEGRADED_PROMPT),
                 HumanMessage(content=f"对话材料：\n{transcript}"),

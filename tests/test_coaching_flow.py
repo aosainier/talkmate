@@ -13,7 +13,6 @@ IntentResult.answerable 表达"信息充分"。
 """
 
 from langchain_core.messages import AIMessage, HumanMessage
-from fastapi.testclient import TestClient
 
 from app.agent.coaching import FollowupPlan
 from app.agent.intent import INTENT_PROBLEM_SOLVING, IntentResult
@@ -161,7 +160,7 @@ def test_followup_failure_degrades_to_standard(make_graph):
 # ---------- API 层（内存桩：观察注入链路） ----------
 
 
-def test_api_injects_observations_into_followup(make_fake_llm, monkeypatch):
+def test_api_injects_observations_into_followup(make_fake_llm, monkeypatch, account_client):
     fake = make_fake_llm(
         structured={
             IntentResult: IntentResult(
@@ -185,11 +184,11 @@ def test_api_injects_observations_into_followup(make_fake_llm, monkeypatch):
     monkeypatch.setattr(chat_api, "relevant_observations", lambda *_: _OBSERVATIONS)
     monkeypatch.setattr(chat_api, "load_score_digest", lambda *_: [])
     monkeypatch.setattr(chat_api, "load_active_simulation", lambda *_: None)
-    client = TestClient(app)
+    client = account_client(app, "u1")
 
     response = client.post(
         "/api/chat",
-        json={"message": "聚会还是不敢开口", "thread_id": "coach-1", "user_id": "u1"},
+        json={"message": "聚会还是不敢开口", "thread_id": "coach-1"},
     )
 
     assert response.status_code == 200

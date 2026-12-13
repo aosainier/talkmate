@@ -9,6 +9,7 @@
 不会碰你 .env 里的真实 key（环境变量优先级高于 .env 文件）。
 """
 
+import asyncio
 import json
 import logging
 from types import SimpleNamespace
@@ -92,7 +93,12 @@ def test_model_call_logs_usage_and_request_id_offline(monkeypatch, caplog, mode)
         return httpx.Response(200, json=completion)
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as transport:
-        monkeypatch.setattr(llm_module, "httpx", SimpleNamespace(Client=lambda **kwargs: transport))
+        async_transport = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+        monkeypatch.setattr(
+            llm_module,
+            "httpx",
+            SimpleNamespace(Client=lambda **kwargs: transport, AsyncClient=lambda **kwargs: async_transport),
+        )
         app = create_app()
 
         @app.get("/probe-model")
@@ -109,6 +115,7 @@ def test_model_call_logs_usage_and_request_id_offline(monkeypatch, caplog, mode)
 
         with TestClient(app) as client:
             response = client.get("/probe-model")
+        asyncio.run(async_transport.aclose())
 
     records = [record for record in caplog.records if record.getMessage() == "llm_call"]
     assert len(records) == 1

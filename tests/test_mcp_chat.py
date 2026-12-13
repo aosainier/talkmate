@@ -4,7 +4,6 @@ from contextlib import asynccontextmanager
 from unittest.mock import Mock
 
 import pytest
-from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from mcp.shared.memory import create_connected_server_and_client_session
 from psycopg.conninfo import make_conninfo
@@ -108,7 +107,7 @@ def test_graph_tool_results_match_in_both_modes(
         assert remote[0][2] == {"status": "unavailable", "query": "开场"}
 
 
-def test_mcp_stdio_memory_matches_local_chat_and_keeps_owner_scope(fresh_schema_db, monkeypatch, make_fake_llm):
+def test_mcp_stdio_memory_matches_local_chat_and_keeps_owner_scope(fresh_schema_db, monkeypatch, make_fake_llm, account_client):
     for module in (memory_store, chat_store):
         monkeypatch.setattr(module, "get_connection", fresh_schema_db)
     db.init_db()
@@ -125,8 +124,8 @@ def test_mcp_stdio_memory_matches_local_chat_and_keeps_owner_scope(fresh_schema_
         )
 
     fake = make_fake_llm(reply="收到。")
-    body = {"user_id": "local-owner", "message": "我要开会议。"}
-    with TestClient(app) as client:
+    body = {"message": "我要开会议。"}
+    with account_client(app, "local-owner") as client:
         assert client.post("/api/chat", json=dict(body, thread_id="local-chat")).status_code == 200
         local_prompt = fake.chat_inputs[-1][0].content
         assert "local-owner 的个人观察" in local_prompt and "other-owner" not in local_prompt

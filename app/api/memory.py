@@ -4,25 +4,19 @@ from contextlib import contextmanager
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Path, Query
-from pydantic import BaseModel, Field, StringConstraints
+from fastapi import APIRouter, HTTPException, Path
+from pydantic import BaseModel, Field
 
 from app.agent.memory import MemoryText, ReviewDecision, Topic, extract_observation, resume_review, review_prompt
+from app.api.auth import RequiredAccount
 from app.chat.store import ChatStorageUnavailable, SessionNotFound, read_history
 from app.memory import store
 
 
 router = APIRouter(prefix="/api", tags=["memory"])
-OwnerId = Annotated[str, StringConstraints(min_length=1, max_length=128, pattern=r"^[^\x00]+$")]
 
 
-class MemoryOwner(BaseModel):
-    """本地 Demo 的命名会话归属标识；个人记忆需要明确的用户。"""
-
-    user_id: OwnerId
-
-
-class ReviewRequest(MemoryOwner):
+class ReviewRequest(BaseModel):
     """提交用户看到的草稿版本，防止新修订被过期操作确认。"""
 
     revision: int = Field(ge=0)
@@ -65,70 +59,71 @@ def _response(record: store.MemoryRecord) -> MemoryResponse:
 @router.post("/chat/{thread_id}/memory/candidates")
 def propose_memory(
     thread_id: Annotated[str, Path(min_length=1, max_length=128, pattern=r"^[^\x00]+$")],
-    request: MemoryOwner,
+    account: RequiredAccount,
 ) -> MemoryResponse:
     """从某个已保存的命名会话提取一条待确认观察。"""
+    user_id = account.user_id
     with _memory_errors():
-        history = read_history(thread_id, request.user_id)
+        history = read_history(thread_id, user_id, require_existing=True)
         if not history.messages:
             raise store.MemoryNotFound
-        existing = store.find_proposal(request.user_id, thread_id, history.revision)
+        existing = store.find_proposal(user_id, thread_id, history.revision)
         if existing is not None:
             return _response(existing)
         observation = extract_observation(history.messages)
         if observation is None:
             return MemoryResponse(memory=None, prompt="暂时没有足够依据提取值得保存的个人观察。")
         record = store.create_proposal(
-            request.user_id, thread_id, history.revision, observation.topic, observation.observation,
+            user_id, thread_id, history.revision, observation.topic, observation.observation,
         )
     return _response(record)
 
 
-def _review(memory_id: UUID, request: ReviewRequest, decision: ReviewDecision) -> MemoryResponse:
+def _review(memory_id: UUID, user_id: str, request: ReviewRequest, decision: ReviewDecision) -> MemoryResponse:
     with _memory_errors():
-        record = store.get_memory(request.user_id, memory_id)
+        record = store.get_memory(user_id, memory_id)
         if record.revision != request.revision:
             raise store.MemoryConflict("记忆候选已更新，请重新读取后再决定。")
         update = resume_review(record, decision)
         saved = store.apply_review(
-            request.user_id, record, **update, action=decision.action, reason=decision.reason,
+            user_id, record, **update, action=decision.action, reason=decision.reason,
         )
     return _response(saved)
 
 
 @router.post("/memory/{memory_id}/confirm")
-def confirm_memory(memory_id: UUID, request: ReviewRequest) -> MemoryResponse:
+def confirm_memory(memory_id: UUID, request: ReviewRequest, account: RequiredAccount) -> MemoryResponse:
     """确认所见版本，使它可供后续聊天参考。"""
-    return _review(memory_id, request, ReviewDecision(action="confirm"))
+    return _review(memory_id, account.user_id, request, ReviewDecision(action="confirm"))
 
 
 @router.post("/memory/{memory_id}/reject")
-def reject_memory(memory_id: UUID, request: RejectRequest) -> MemoryResponse:
+def reject_memory(memory_id: UUID, request: RejectRequest, account: RequiredAccount) -> MemoryResponse:
     """拒绝一条候选，也可记录用户解释。"""
-    return _review(memory_id, request, ReviewDecision(action="reject", reason=request.reason))
+    return _review(memory_id, account.user_id, request, ReviewDecision(action="reject", reason=request.reason))
 
 
 @router.post("/memory/{memory_id}/modify")
-def modify_memory(memory_id: UUID, request: ModifyRequest) -> MemoryResponse:
+def modify_memory(memory_id: UUID, request: ModifyRequest, account: RequiredAccount) -> MemoryResponse:
     """用用户给出的更正生成个人学习候选，再等待一次确认。"""
     decision = ReviewDecision(
         action="modify", observation=request.observation, topic=request.topic, reason=request.reason,
     )
-    return _review(memory_id, request, decision)
+    return _review(memory_id, account.user_id, request, decision)
 
 
 @router.get("/memory/{memory_id}")
-def read_memory(memory_id: UUID, user_id: Annotated[OwnerId, Query()]) -> MemoryResponse:
+def read_memory(memory_id: UUID, account: RequiredAccount) -> MemoryResponse:
     """查看自己的候选或已审核记录，便于重启或重试后继续。"""
     with _memory_errors():
-        return _response(store.get_memory(user_id, memory_id))
+        return _response(store.get_memory(account.user_id, memory_id))
 
 
 @router.get("/memory")
-def confirmed_memories(user_id: Annotated[OwnerId, Query()]) -> list[store.MemoryRecord]:
+def confirmed_memories(account: RequiredAccount) -> list[store.MemoryRecord]:
     """查看已确认的个人记录及修订历史。"""
     with _memory_errors():
-        return store.list_confirmed_memories(user_id)
+        return store.list_confirmed_memories(account.user_id)
 
 
 class DeleteResponse(BaseModel):
@@ -138,8 +133,8 @@ class DeleteResponse(BaseModel):
 
 
 @router.delete("/memory/{memory_id}")
-def delete_memory(memory_id: UUID, user_id: Annotated[OwnerId, Query()]) -> DeleteResponse:
+def delete_memory(memory_id: UUID, account: RequiredAccount) -> DeleteResponse:
     """删除自己的一条个人记录（REQ-08 删除权），立即生效、不可恢复。"""
     with _memory_errors():
-        store.delete_memory(user_id, memory_id)
+        store.delete_memory(account.user_id, memory_id)
     return DeleteResponse(deleted=True)

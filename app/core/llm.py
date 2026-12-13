@@ -140,4 +140,34 @@ def get_llm() -> ChatOpenAI:
         trust_env=False,
         timeout=settings.llm_timeout_seconds,
     )
-    return ChatOpenAI(http_client=http_client, **common_kwargs)
+    http_async_client = httpx.AsyncClient(trust_env=False, timeout=settings.llm_timeout_seconds)
+    return ChatOpenAI(http_client=http_client, http_async_client=http_async_client, **common_kwargs)
+
+
+
+_LOW_LATENCY_DASH_SCOPE_PREFIXES = (
+    "deepseek-v4",
+    "deepseek-v3.2",
+    "qwen3",
+    "qwen-plus",
+    "qwen-turbo",
+    "qwen-flash",
+)
+
+
+def without_thinking_for_simple_request(model):
+    """Keep the configured provider/model; opt out of thinking for hybrid DashScope models."""
+    from urllib.parse import urlsplit
+
+    if not isinstance(model, ChatOpenAI):
+        return model
+    if (model.extra_body or {}).get("enable_thinking") is False:
+        return model
+
+    settings = get_settings()
+    host = (urlsplit(settings.active_base_url).hostname or "").lower()
+    is_dashscope = host == "dashscope.aliyuncs.com" or (host.endswith(".aliyuncs.com") and "dashscope" in host)
+    model_name = settings.active_model.strip().lower()
+    if is_dashscope and model_name.startswith(_LOW_LATENCY_DASH_SCOPE_PREFIXES):
+        return model.model_copy(update={"extra_body": {**(model.extra_body or {}), "enable_thinking": False}})
+    return model

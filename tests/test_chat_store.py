@@ -1,7 +1,6 @@
 """用本机 PostgreSQL 验证会话归属、并发写入拒绝和完整问答回滚。"""
 
 import pytest
-from fastapi.testclient import TestClient
 from psycopg import sql
 
 from app.agent.graph import build_graph
@@ -23,9 +22,10 @@ def test_store_rejects_wrong_owner_and_anonymous_takeover(chat_db):
     with pytest.raises(store.SessionNotFound):
         store.append_turn("anonymous", "owner", 1, "不应写入", "不应保存")
 
-    assert store.read_history("named", "owner") == store.SessionHistory(1, [
-        store.StoredMessage("user", "第一问"), store.StoredMessage("assistant", "第一答"),
-    ])
+    history = store.read_history("named", "owner")
+    assert history.revision == 1
+    assert history.messages == [store.StoredMessage("user", "第一问"), store.StoredMessage("assistant", "第一答")]
+    assert history.regenerate_turn_id is not None
     assert store.read_history("anonymous", None).messages[0].content == "匿名问"
     with chat_db() as connection:
         assert connection.execute("SELECT id FROM users").fetchall() == [("owner",)]
@@ -60,17 +60,17 @@ def test_database_failure_rolls_back_the_new_user_session_and_turn(chat_db):
         assert counts == (0, 0, 0)
 
 
-def test_http_chat_restores_context_from_postgres_after_a_fresh_graph(chat_db, make_fake_llm, monkeypatch):
+def test_http_chat_restores_context_from_postgres_after_a_fresh_graph(chat_db, make_fake_llm, monkeypatch, account_client):
     fake = make_fake_llm()
     graph = build_graph()
     monkeypatch.setattr("app.api.chat.get_chat_graph", lambda: graph)
-    request = {"thread_id": "restart", "user_id": "owner"}
-    with TestClient(create_app()) as client:
+    request = {"thread_id": "restart"}
+    with account_client(create_app(), "owner") as client:
         assert client.post("/api/chat", json={**request, "message": "初次聊天"}).status_code == 200
 
     graph = build_graph()
-    with TestClient(create_app()) as restarted:
-        history = restarted.get("/api/chat/restart/history", params={"user_id": "owner"})
+    with account_client(create_app(), "owner") as restarted:
+        history = restarted.get("/api/chat/restart/history")
         assert history.status_code == 200
         assert [message["content"] for message in history.json()["messages"]] == ["初次聊天", "fake-reply"]
         assert restarted.post("/api/chat", json={**request, "message": "接着聊"}).status_code == 200
@@ -78,7 +78,7 @@ def test_http_chat_restores_context_from_postgres_after_a_fresh_graph(chat_db, m
     assert [message.content for message in fake.chat_inputs[-1][1:]] == ["初次聊天", "fake-reply", "接着聊"]
 
 
-def test_long_history_keeps_model_context_bounded_and_api_history_complete(chat_db, make_fake_llm):
+def test_long_history_keeps_model_context_bounded_and_api_history_complete(chat_db, make_fake_llm, account_client):
     fake = make_fake_llm()
     with chat_db() as connection:
         connection.execute("INSERT INTO users (id) VALUES ('owner')")
@@ -95,10 +95,10 @@ def test_long_history_keeps_model_context_bounded_and_api_history_complete(chat_
     assert recent.revision == 50
     assert [message.content for message in recent.messages] == [f"历史-{i}" for i in range(71, 101)]
 
-    with TestClient(create_app()) as client:
-        response = client.post("/api/chat", json={"thread_id": "long", "user_id": "owner", "message": "接着聊"})
+    with account_client(create_app(), "owner") as client:
+        response = client.post("/api/chat", json={"thread_id": "long", "message": "接着聊"})
         assert response.status_code == 200
-        history = client.get("/api/chat/long/history", params={"user_id": "owner"})
+        history = client.get("/api/chat/long/history")
         assert history.status_code == 200
         assert [message["content"] for message in history.json()["messages"]] == [
             *(f"历史-{i}" for i in range(1, 101)), "接着聊", "fake-reply",
@@ -111,7 +111,7 @@ def test_long_history_keeps_model_context_bounded_and_api_history_complete(chat_
     ]
 
 
-def test_archive_endpoints_page_in_newest_order_and_keep_owner_checks(chat_db):
+def test_archive_endpoints_page_in_newest_order_and_keep_owner_checks(chat_db, account_client):
     with chat_db() as connection:
         connection.execute("INSERT INTO users (id) VALUES ('owner')")
         connection.execute("INSERT INTO chat_sessions (thread_id, user_id, revision) VALUES ('archive', 'owner', 53)")
@@ -155,24 +155,25 @@ def test_archive_endpoints_page_in_newest_order_and_keep_owner_checks(chat_db):
             ).fetchall()
             expected_ids[endpoint] = [row[0] for row in rows]
 
-    owner = {"user_id": "owner"}
-    with TestClient(create_app()) as client:
+    with account_client(create_app(), "owner") as client:
+        other = account_client(client.app, "other")
         for endpoint, ids in expected_ids.items():
             assert len(ids) == 53
             path = f"/api/chat/archive/{endpoint}"
-            first = client.get(path, params=owner)
+            first = client.get(path)
             assert first.status_code == 200
             assert [item["id"] for item in first.json()] == ids[:50]
 
-            second = client.get(path, params={**owner, "offset": 50})
+            second = client.get(path, params={"offset": 50})
             assert second.status_code == 200
             assert [item["id"] for item in second.json()] == ids[50:]
 
-            custom = client.get(path, params={**owner, "limit": 2, "offset": 1})
+            custom = client.get(path, params={"limit": 2, "offset": 1})
             assert custom.status_code == 200
             assert [item["id"] for item in custom.json()] == ids[1:3]
-            assert client.get(path, params={**owner, "offset": 53}).json() == []
-            assert client.get(path, params={"user_id": "other", "offset": 53}).status_code == 404
+            assert client.get(path, params={"offset": 53}).json() == []
+            assert other.get(path, params={"offset": 53}).status_code == 404
+            assert client.get(f"/api/chat/missing/{endpoint}").status_code == 404
 
             for invalid in ({"limit": 0}, {"limit": 101}, {"offset": -1}, {"offset": 2**63}):
-                assert client.get(path, params={**owner, **invalid}).status_code == 422
+                assert client.get(path, params=invalid).status_code == 422

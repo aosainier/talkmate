@@ -13,7 +13,6 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
-from fastapi.testclient import TestClient
 from langchain_core.messages import HumanMessage
 
 from app.agent.analysis import AnalysisTurn
@@ -112,16 +111,15 @@ def test_trajectory_without_records_is_polite(make_graph):
 # ---------- API 层（内存桩） ----------
 
 
-def test_api_injects_growth_records_for_trajectory(make_fake_llm, monkeypatch):
+def test_api_injects_growth_records_for_trajectory(make_fake_llm, monkeypatch, account_client):
     make_fake_llm(structured={**_analysis_intent(), **_trajectory_feasible()})
-    client = _api_client(monkeypatch)
+    client = _api_client(monkeypatch, account_client)
 
     response = client.post(
         "/api/chat",
         json={
             "message": "看看我的成长轨迹",
             "thread_id": "gr-1",
-            "user_id": "u1",
         },
     )
 
@@ -131,7 +129,7 @@ def test_api_injects_growth_records_for_trajectory(make_fake_llm, monkeypatch):
     assert "2026-11-25 【沟通评分】单次评分 综合 3.5/5" in body["reply"]
 
 
-def _api_client(monkeypatch):
+def _api_client(monkeypatch, account_client):
     from app.api import chat as chat_api
     from app.main import app
 
@@ -145,7 +143,7 @@ def _api_client(monkeypatch):
     monkeypatch.setattr(chat_api, "load_score_digest", lambda *_: [])
     monkeypatch.setattr(chat_api, "load_active_simulation", lambda *_: None)
     monkeypatch.setattr(chat_api, "load_growth_timeline", lambda *_: _growth_records())
-    return TestClient(app)
+    return account_client(app, "u1")
 
 
 # ---------- 存档层（本机 PostgreSQL 独立 schema） ----------
@@ -242,17 +240,17 @@ def test_delete_memory_hides_existence_from_others(chat_db):
         memory_store.delete_memory("u1", uuid4())
 
 
-def test_delete_memory_via_api(chat_db):
+def test_delete_memory_via_api(chat_db, account_client):
     record = _confirmed_memory("u1", "g-api", "话题C", "观察C")
-    client = TestClient(app)
+    client = account_client(app, "u1")
 
     # 归属不符 -> 404（不泄露记录存在性）
-    resp = client.delete(f"/api/memory/{record.id}", params={"user_id": "intruder"})
+    resp = account_client(app, "intruder").delete(f"/api/memory/{record.id}")
     assert resp.status_code == 404
 
-    resp = client.delete(f"/api/memory/{record.id}", params={"user_id": "u1"})
+    resp = client.delete(f"/api/memory/{record.id}")
     assert resp.status_code == 200
     assert resp.json() == {"deleted": True}
 
-    resp = client.get(f"/api/memory/{record.id}", params={"user_id": "u1"})
+    resp = client.get(f"/api/memory/{record.id}")
     assert resp.status_code == 404

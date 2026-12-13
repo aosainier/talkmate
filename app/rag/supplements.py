@@ -182,6 +182,8 @@ def publish_supplement(supplement_id: int, embedder: Embedder | None = None) -> 
     document = LoadedDocument(record.doc_id, record.title, record.category, record.content)
     embed_model = get_settings().embedding_model
     chunks, vectors = embed_document(document, embedder if embedder is not None else get_embedder())
+    if not chunks:
+        raise SupplementError("补充资料需要包含可检索的正文。")
     with _connection() as connection:
         status = _gap_status(connection, record.gap_id)
         current = _read(connection, supplement_id)

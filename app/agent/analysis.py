@@ -20,7 +20,7 @@ from typing import Literal
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
-from app.core.llm import get_llm
+from app.core.llm import get_llm, without_thinking_for_simple_request
 
 Dimension = Literal[
     "表达清晰度", "话题延续能力", "情绪理解与回应",
@@ -148,7 +148,7 @@ def plan_chat_analysis(transcript: str, *, has_assistant_history: bool) -> Analy
     prompt = _ANALYSIS_TURN_PROMPT
     if not has_assistant_history:
         prompt += "\n程序已确认本次会话没有助手历史。分析请求的来源只能是 external_chat。"
-    result = get_llm().with_structured_output(AnalysisTurn).invoke(
+    result = without_thinking_for_simple_request(get_llm()).with_structured_output(AnalysisTurn).invoke(
         [
             SystemMessage(content=prompt),
             HumanMessage(content=f"对话材料：\n{transcript}"),
@@ -177,7 +177,7 @@ def generate_chat_analysis(
         if limited
         else "背景充分，按完整分析处理。"
     )
-    result = get_llm().with_structured_output(ChatAnalysis).invoke(
+    result = without_thinking_for_simple_request(get_llm()).with_structured_output(ChatAnalysis).invoke(
         [
             SystemMessage(content=_ANALYSIS_PROMPT),
             HumanMessage(
@@ -196,7 +196,7 @@ def generate_chat_analysis(
 def degraded_analysis(transcript: str) -> str:
     """结构化分析不可用时的文本降级：一次普通生成。"""
     try:
-        response = get_llm().invoke(
+        response = without_thinking_for_simple_request(get_llm()).invoke(
             [
                 SystemMessage(content=_DEGRADED_PROMPT),
                 HumanMessage(content=f"对话材料：\n{transcript}"),

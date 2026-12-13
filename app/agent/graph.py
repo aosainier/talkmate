@@ -46,7 +46,8 @@ from app.agent.nodes import (
     simulation_node,
 )
 from app.agent.state import ChatState
-from app.agent.tools import PS_TOOLS, tool_failure_message, validate_tool_call
+from app.agent import streaming
+from app.agent.tools import PS_TOOLS, tool_failure_message, validate_tool_call, validate_tool_call_async
 
 # 无条件连向 END 的工作流节点（problem_check/problem_solving 有自己的条件边）
 _TERMINAL_NODES = (
@@ -59,24 +60,29 @@ _TERMINAL_NODES = (
 )
 
 
-def build_graph():
+def build_graph(*, streaming_reply: bool = False):
     """组装并编译带工具循环的意图路由聊天图。"""
     builder = StateGraph(ChatState)
 
-    builder.add_node("intent", intent_node)
+    builder.add_node("intent", streaming.stream_intent if streaming_reply else intent_node)
     builder.add_node("chat_analysis", chat_analysis_node)
     builder.add_node("chat_review", chat_review_node)
     builder.add_node("problem_check", problem_check_node)
-    builder.add_node("problem_solving", problem_solving_node)
-    builder.add_node("explore_guide", explore_guide_node)
-    builder.add_node("emotional_sharing", emotional_sharing_node)
-    builder.add_node("normal_chat", normal_chat_node)
-    builder.add_node("simulation", simulation_node)
+    builder.add_node("problem_solving", streaming.stream_problem if streaming_reply else problem_solving_node)
+    builder.add_node("explore_guide", streaming.stream_explore if streaming_reply else explore_guide_node)
+    builder.add_node("emotional_sharing", streaming.stream_emotional if streaming_reply else emotional_sharing_node)
+    builder.add_node("normal_chat", streaming.stream_normal if streaming_reply else normal_chat_node)
+    builder.add_node("simulation", streaming.stream_simulation if streaming_reply else simulation_node)
     # ToolNode：LangGraph 预置节点，执行上一条消息里的全部 tool_calls，
     # 并把结果包装成 ToolMessage 回填 State（工具抛异常也会转为错误消息，不炸图）
     builder.add_node(
         "ps_tools",
-        ToolNode(PS_TOOLS, handle_tool_errors=tool_failure_message, wrap_tool_call=validate_tool_call),
+        ToolNode(
+            PS_TOOLS,
+            handle_tool_errors=tool_failure_message,
+            wrap_tool_call=validate_tool_call,
+            awrap_tool_call=validate_tool_call_async,
+        ),
     )
 
     builder.add_edge(START, "intent")
@@ -95,7 +101,7 @@ def build_graph():
     for name in _TERMINAL_NODES:
         builder.add_edge(name, END)
 
-    return builder.compile(checkpointer=MemorySaver())
+    return builder.compile(checkpointer=None if streaming_reply else MemorySaver())
 
 
 @lru_cache
@@ -106,3 +112,8 @@ def get_chat_graph():
     所以测试可以通过 monkeypatch 替换模型客户端而不影响本单例。
     """
     return build_graph()
+
+
+@lru_cache
+def get_stream_graph():
+    return build_graph(streaming_reply=True)

@@ -13,7 +13,7 @@ from typing import Literal
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel
 
-from app.core.llm import get_llm
+from app.core.llm import get_llm, without_thinking_for_simple_request
 
 
 class EmotionalSupportPlan(BaseModel):
@@ -45,7 +45,7 @@ def plan_emotional_support(messages: list) -> EmotionalSupportPlan | None:
     if _last_human_text(messages) is None:
         return None
     try:
-        llm = get_llm().with_structured_output(EmotionalSupportPlan)
+        llm = without_thinking_for_simple_request(get_llm()).with_structured_output(EmotionalSupportPlan)
         return llm.invoke(
             [
                 SystemMessage(content=_SUPPORT_PLAN_PROMPT),

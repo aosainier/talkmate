@@ -60,7 +60,14 @@ def find_proposal(user_id: str, thread_id: str, source_revision: int) -> MemoryR
     """按已审阅的会话版本查找既有记录，重试时可复用。"""
     with _connection() as connection:
         row = connection.execute(
-            f"SELECT {_COLUMNS} FROM user_memory WHERE user_id = %s AND thread_id = %s AND source_revision = %s",
+            f"""
+            SELECT {_COLUMNS} FROM user_memory
+            WHERE user_id = %s AND thread_id = %s AND source_revision = %s
+              AND EXISTS (
+                  SELECT 1 FROM chat_sessions s
+                  WHERE s.thread_id = user_memory.thread_id AND s.deleted_at IS NULL
+              )
+            """,
             (user_id, thread_id, source_revision),
         ).fetchone()
     return MemoryRecord(*row) if row else None
@@ -72,7 +79,10 @@ def create_proposal(
     """在命名会话仍属于该用户且版本未变时，保存待审核候选。"""
     with _connection() as connection:
         session = connection.execute(
-            "SELECT revision FROM chat_sessions WHERE thread_id = %s AND user_id = %s FOR UPDATE",
+            """
+            SELECT revision FROM chat_sessions
+            WHERE thread_id = %s AND user_id = %s AND deleted_at IS NULL FOR UPDATE
+            """,
             (thread_id, user_id),
         ).fetchone()
         if session is None:
@@ -140,8 +150,14 @@ def apply_review(
             """,
             (status, kind, topic, observation, Jsonb([previous]), current.id, user_id, current.revision),
         ).fetchone()
-    if row is None:
-        raise MemoryConflict("记忆候选已更新，请重新读取后再决定。")
+        if row is None:
+            owned = connection.execute(
+                "SELECT 1 FROM user_memory WHERE id = %s AND user_id = %s",
+                (current.id, user_id),
+            ).fetchone()
+            if owned is None:
+                raise MemoryNotFound
+            raise MemoryConflict("记忆候选已更新，请重新读取后再决定。")
     return MemoryRecord(*row)
 
 
@@ -166,12 +182,11 @@ def delete_memory(user_id: str, memory_id: UUID) -> None:
     """
     with _connection() as connection:
         row = connection.execute(
-            "SELECT user_id FROM user_memory WHERE id = %s",
-            (memory_id,),
+            "DELETE FROM user_memory WHERE id = %s AND user_id = %s RETURNING id",
+            (memory_id, user_id),
         ).fetchone()
-        if row is None or row[0] != user_id:
+        if row is None:
             raise MemoryNotFound
-        connection.execute("DELETE FROM user_memory WHERE id = %s", (memory_id,))
 
 
 def relevant_observations(user_id: str, utterance: str) -> list[str]:

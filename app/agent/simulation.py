@@ -21,7 +21,7 @@ import re
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
-from app.core.llm import get_llm
+from app.core.llm import get_llm, without_thinking_for_simple_request
 
 # ---- 六个预设场景（REQ-06）与兜底关键字 ----
 PRESET_SCENARIOS = {
@@ -242,7 +242,7 @@ def fallback_config(user_text: str) -> dict | None:
 
 def plan_simulation(messages: list) -> SimulationPlan:
     """让模型提出配置提案；调用失败/返回空时抛出异常，由节点走兜底。"""
-    result = get_llm().with_structured_output(SimulationPlan).invoke(
+    result = without_thinking_for_simple_request(get_llm()).with_structured_output(SimulationPlan).invoke(
         [
             SystemMessage(content=_PLAN_PROMPT),
             HumanMessage(content=f"用户的话：{_last_user_text(messages)}"),
@@ -318,13 +318,21 @@ def judge_turn(config: dict, messages: list) -> SimulationTurn:
 
 # ---- 生成：角色对话 / 教练建议 / 复盘 ----
 
+def roleplay_messages(config: dict, messages: list) -> list:
+    return [SystemMessage(content=_ROLEPLAY_PROMPT.format(role_card=_role_card(config))), *_recent(messages)]
+
+
+def coach_messages(config: dict, messages: list) -> list:
+    return [
+        SystemMessage(content=_COACH_PROMPT.format(role_card=_role_card(config))),
+        HumanMessage(content=f"最近对话：\n{build_simulation_transcript(messages)}"),
+    ]
+
+
 def generate_continue(config: dict, messages: list) -> str:
     """以角色身份回应用户；生成失败时返回程序兜底文案，图不崩。"""
     try:
-        response = get_llm().invoke(
-            [SystemMessage(content=_ROLEPLAY_PROMPT.format(role_card=_role_card(config)))]
-            + _recent(messages)
-        )
+        response = without_thinking_for_simple_request(get_llm()).invoke(roleplay_messages(config, messages))
         text = response.content if isinstance(response.content, str) else str(response.content)
     except Exception:
         return "（刚才信号断了一下，把刚才那句再说一次试试？）"
@@ -334,12 +342,7 @@ def generate_continue(config: dict, messages: list) -> str:
 def generate_coach_advice(config: dict, messages: list) -> str:
     """教练模式的暂停建议；失败时回落到一次角色内生成之外的程序文案。"""
     try:
-        response = get_llm().invoke(
-            [
-                SystemMessage(content=_COACH_PROMPT.format(role_card=_role_card(config))),
-                HumanMessage(content=f"最近对话：\n{build_simulation_transcript(messages)}"),
-            ]
-        )
+        response = without_thinking_for_simple_request(get_llm()).invoke(coach_messages(config, messages))
         text = response.content if isinstance(response.content, str) else str(response.content)
     except Exception:
         return "这次暂停没能拿到建议，稍后再试一次；也可以直接接着练。"
@@ -348,7 +351,7 @@ def generate_coach_advice(config: dict, messages: list) -> str:
 
 def generate_simulation_review(config: dict, transcript: str) -> dict:
     """生成结构化场景化复盘；失败/返回空时抛出异常，由节点走简版复盘。"""
-    result = get_llm().with_structured_output(SimulationReview).invoke(
+    result = without_thinking_for_simple_request(get_llm()).with_structured_output(SimulationReview).invoke(
         [
             SystemMessage(content=_REVIEW_PROMPT.format(role_card=_role_card(config))),
             HumanMessage(content=f"本次练习的完整对话：\n{transcript}"),
@@ -362,7 +365,7 @@ def generate_simulation_review(config: dict, transcript: str) -> dict:
 def degraded_review(config: dict, transcript: str) -> str:
     """结构化复盘不可用时的简版文字复盘。"""
     try:
-        response = get_llm().invoke(
+        response = without_thinking_for_simple_request(get_llm()).invoke(
             [
                 SystemMessage(
                     content=_DEGRADED_REVIEW_PROMPT.format(role_card=_role_card(config))

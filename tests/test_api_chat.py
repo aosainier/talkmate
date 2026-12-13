@@ -18,11 +18,13 @@ from app.main import app
 
 
 @pytest.fixture
-def client(monkeypatch):
+def client(monkeypatch, account_client):
     sessions: dict[str, tuple[str | None, SessionHistory]] = {}
 
-    def read_history(thread_id, user_id, *, limit=None):
+    def read_history(thread_id, user_id, *, limit=None, require_existing=False):
         if thread_id not in sessions:
+            if require_existing:
+                raise SessionNotFound
             return SessionHistory(revision=0, messages=[])
         owner, history = sessions[thread_id]
         if owner != user_id:
@@ -39,12 +41,13 @@ def client(monkeypatch):
             StoredMessage("assistant", assistant_message),
         ]
         sessions[thread_id] = (user_id, SessionHistory(history.revision + 1, messages))
+        return history.revision + 1
 
     monkeypatch.setattr(chat_api, "read_history", read_history)
     monkeypatch.setattr(chat_api, "append_turn", append_turn)
     monkeypatch.setattr(chat_api, "relevant_observations", lambda *_: [])
     monkeypatch.setattr(chat_api, "load_score_digest", lambda *_: [])
-    return TestClient(app)
+    return account_client(app, "owner")
 
 
 def _chat(client, message: str, thread_id: str, user_id: str | None = None):
@@ -57,12 +60,13 @@ def _chat(client, message: str, thread_id: str, user_id: str | None = None):
 def test_chat_happy_path(make_fake_llm, client):
     make_fake_llm()  # 默认意图：普通交流
 
-    resp = _chat(client, "你好呀", "api-1")
+    resp = _chat(client, "你好呀", "api-1", "unused-legacy-label")
 
     assert resp.status_code == 200
     body = resp.json()
     assert body["reply"] == "fake-reply"
     assert body["thread_id"] == "api-1"
+    assert client.get("/api/chat/api-1/history").status_code == 200
     assert body["intent"] == "普通交流"
 
 
@@ -108,7 +112,7 @@ def test_llm_failure_maps_to_502(make_fake_llm, client):
     assert resp.status_code == 502
     assert "暂时不可用" in resp.json()["detail"]
     assert "RuntimeError" not in resp.json()["detail"]
-    assert client.get("/api/chat/api-e/history").json()["messages"] == []
+    assert client.get("/api/chat/api-e/history").status_code == 404
 
 
 def test_chat_recovers_history_with_a_fresh_graph(make_fake_llm, client, monkeypatch):
@@ -118,8 +122,7 @@ def test_chat_recovers_history_with_a_fresh_graph(make_fake_llm, client, monkeyp
     history_url = "/api/chat/api-restart/history"
 
     empty_history = client.get(history_url)
-    assert empty_history.status_code == 200
-    assert empty_history.json()["messages"] == []
+    assert empty_history.status_code == 404
     assert _chat(client, "重启前的问题", "api-restart").status_code == 200
 
     graph = build_graph()
@@ -136,14 +139,15 @@ def test_chat_recovers_history_with_a_fresh_graph(make_fake_llm, client, monkeyp
 
 
 @pytest.mark.parametrize("other_user_id", ["visitor", None])
-def test_wrong_owner_cannot_read_or_append_to_a_session(make_fake_llm, client, other_user_id):
+def test_wrong_owner_cannot_read_or_append_to_a_session(make_fake_llm, client, other_user_id, account_client):
     fake = make_fake_llm()
     assert _chat(client, "私人消息", "api-owner", "owner").status_code == 200
 
     history_url = "/api/chat/api-owner/history"
-    params = {} if other_user_id is None else {"user_id": other_user_id}
-    assert client.get(history_url, params=params).status_code == 404
-    assert _chat(client, "越权追加", "api-owner", other_user_id).status_code == 404
+    other_client = TestClient(app) if other_user_id is None else account_client(app, other_user_id)
+    expected = 401 if other_user_id is None else 404
+    assert other_client.get(history_url).status_code == expected
+    assert _chat(other_client, "越权追加", "api-owner").status_code == expected
     assert len(fake.chat_inputs) == 1
 
     owner_history = client.get(history_url, params={"user_id": "owner"})
@@ -199,6 +203,4 @@ def test_external_chat_analysis_is_not_archived(make_fake_llm, client):
 
     assert response.status_code == 200
     assert response.json()["intent"] == INTENT_CHAT_ANALYSIS
-    history = client.get("/api/chat/api-analysis/history", params={"user_id": "owner"})
-    assert history.status_code == 200
-    assert history.json()["messages"] == []
+    assert client.get("/api/chat/api-analysis/history").status_code == 404

@@ -12,18 +12,17 @@ from app.memory.store import MemoryStorageUnavailable
 
 
 @pytest.fixture
-def client():
-    with TestClient(create_app()) as api:
+def client(account_client):
+    with account_client(create_app(), "owner") as api:
         yield api
 
 
 @pytest.mark.parametrize(
     ("method", "path", "options", "field"),
     [
-        ("GET", "/api/memory", {}, "user_id"),
-        ("GET", "/api/memory/not-a-uuid", {"params": {"user_id": "owner"}}, "memory_id"),
+        ("GET", "/api/memory/not-a-uuid", {}, "memory_id"),
         ("POST", "/api/memory/00000000-0000-0000-0000-000000000001/confirm", {
-            "json": {"user_id": "owner", "revision": -1},
+            "json": {"revision": -1},
         }, "revision"),
     ],
 )
@@ -39,7 +38,7 @@ def test_memory_storage_failure_has_safe_503_detail(client, monkeypatch):
     unavailable = Mock(side_effect=MemoryStorageUnavailable("数据库驱动内部异常"))
     monkeypatch.setattr("app.api.memory.store.list_confirmed_memories", unavailable)
 
-    response = client.get("/api/memory", params={"user_id": "owner"})
+    response = client.get("/api/memory")
 
     unavailable.assert_called_once_with("owner")
     assert response.status_code == 503
@@ -65,3 +64,31 @@ def test_cors_preflight_matches_configured_origin_and_keeps_request_id(monkeypat
     assert health.status_code == 200
     assert "x-request-id" in health.headers["Access-Control-Expose-Headers"].lower()
     assert all(UUID(response.headers["X-Request-ID"]) for response in (allow, deny, health))
+
+
+def test_chat_rate_limit_blocks_excess_requests(client, make_fake_llm, monkeypatch):
+    make_fake_llm()
+    monkeypatch.setattr("app.api.chat.get_settings", lambda: Settings(chat_rate_limit_max_requests=1))
+    monkeypatch.setattr(
+        "app.api.chat._prepare_chat",
+        lambda req, uid: (type("Snap", (), {"revision": 0, "messages": []})(), None, [], [], [], None, []),
+    )
+    monkeypatch.setattr(
+        "app.api.chat._finish_chat",
+        lambda req, uid, snap, result, reply, pending: {
+            "reply": reply,
+            "thread_id": req.thread_id,
+        },
+    )
+
+    first = client.post("/api/chat", json={"thread_id": "t-rate", "message": "你好"})
+    second = client.post("/api/chat", json={"thread_id": "t-rate", "message": "你好"})
+    assert first.status_code == 200
+    assert second.status_code == 429
+
+
+def test_docs_disabled_when_expose_docs_is_false(monkeypatch):
+    monkeypatch.setattr("app.main.get_settings", lambda: Settings(expose_docs=False))
+    with TestClient(create_app()) as client:
+        assert client.get("/docs").status_code == 404
+        assert client.get("/openapi.json").status_code == 404
