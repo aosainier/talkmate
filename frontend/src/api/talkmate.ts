@@ -1,0 +1,342 @@
+import axios, { type Method } from 'axios'
+import type { MessageBlock, UserLinkPart } from '@/views/talkmate/formatMessage'
+
+export interface Account {
+  user_id: string
+  username: string
+}
+
+export interface Credentials {
+  username: string
+  password: string
+}
+
+export interface HealthStatus {
+  status: string
+  app?: string
+  llm_provider?: string
+}
+
+export type MessageRole = 'user' | 'assistant'
+
+export interface Message {
+  role: MessageRole
+  content: string
+}
+
+export interface ChatMessage extends Message {
+  key: number
+  pending?: boolean
+  stopped?: boolean
+  links?: UserLinkPart[]
+  blocks?: MessageBlock[]
+}
+
+export interface Session {
+  id: string
+  title: string
+  updated_at: string
+  candidate_id: string | null
+}
+
+export type ReviewMode = 'standard' | 'deep' | 'content_only' | 'degraded' | (string & {})
+
+export interface ReviewDetail {
+  strengths?: string[]
+  improvements?: string[]
+  suggestions?: string[]
+  follow_ups?: string[]
+}
+
+export interface Review {
+  id: number | string
+  thread_id?: string
+  mode: ReviewMode
+  focused_topic?: string | null
+  summary: string
+  detail?: ReviewDetail
+  strengths?: string[]
+  improvements?: string[]
+  suggestions?: string[]
+  created_at?: string
+}
+
+export type MemoryStatus = 'candidate' | 'confirmed' | 'rejected'
+export type MemoryAction = 'confirm' | 'reject' | 'modify'
+
+export interface Memory {
+  id: string
+  thread_id?: string
+  topic: string
+  observation: string
+  kind?: string
+  status: MemoryStatus
+  revision: number
+  updated_at?: string
+}
+
+export interface MemoryCandidatePayload {
+  memory_id: string
+  topic: string
+  observation: string
+  kind?: string
+  status: MemoryStatus
+  revision: number
+}
+
+export interface MemoryChanges {
+  topic?: string
+  observation?: string
+  reason?: string
+}
+
+export interface MemoryResponse {
+  memory: Memory | null
+  prompt?: string | null
+}
+
+export interface MemoryReviewResponse {
+  memory: Memory
+  prompt?: string | null
+}
+
+export interface HistoryResponse {
+  thread_id?: string
+  messages: Message[]
+  regenerate_turn_id?: string | null
+}
+
+export interface ChatResult {
+  reply: string
+  thread_id?: string
+  intent?: string | null
+  next_action?: string | null
+  review?: Review | null
+  memory_candidate?: MemoryCandidatePayload | null
+  can_regenerate?: boolean
+}
+
+export interface ChatStreamDone {
+  intent?: string | null
+  review?: Review | null
+  memory_candidate?: MemoryCandidatePayload | null
+  can_regenerate?: boolean
+}
+
+export interface ChatStreamOptions {
+  onToken: (delta: string) => void
+  onDone: (data: ChatStreamDone) => void
+  signal?: AbortSignal
+  turnId?: string
+  regenerate?: boolean
+}
+
+export interface ApiError extends Error {
+  status?: number
+}
+
+export interface RequestOptions {
+  signal?: AbortSignal
+  timeout?: number
+  data?: unknown
+  validateStatus?: (status: number) => boolean
+}
+
+interface HttpErrorShape {
+  code?: string
+  response?: {
+    status: number
+    data?: {
+      detail?: unknown
+    }
+  }
+}
+
+const client = axios.create({
+  baseURL: import.meta.env.VITE_TALKMATE_API_BASE || '/talkmate-api',
+  timeout: 150_000,
+  withCredentials: true,
+})
+
+async function request<T>(method: Method, url: string, options: RequestOptions = {}): Promise<T> {
+  try {
+    const { data } = await client.request<T>({
+      method,
+      url,
+      ...(method === 'get' ? {} : { headers: { 'X-TalkMate-Request': '1' } }),
+      ...options,
+    })
+    return data
+  } catch (error: unknown) {
+    if (options.signal?.aborted || axios.isCancel(error)) throw error
+    const err = (typeof error === 'object' && error !== null ? error : {}) as HttpErrorShape
+    const response = err.response
+    const detail = response?.data?.detail
+    if (response?.status === 401 && !url.startsWith('/api/auth/')) {
+      window.dispatchEvent(new Event('talkmate:session-expired'))
+    }
+    if (typeof detail === 'string') {
+      const failure: ApiError = new Error(detail)
+      failure.status = response?.status
+      throw failure
+    }
+    if (err.code === 'ECONNABORTED') throw new Error('请求超时，刷新会话后可查看是否已保存。')
+    if (!response) throw new Error('无法连接 TalkMate 后端，请确认服务已启动。')
+    if (response.status === 422) throw new Error('请检查输入内容和长度。')
+    throw new Error('TalkMate 暂时无法完成请求。')
+  }
+}
+
+const threadPath = (threadId: string): string => '/api/chat/' + encodeURIComponent(threadId)
+const memoryPath = (memoryId: string): string => '/api/memory/' + encodeURIComponent(memoryId)
+
+async function chatStream(
+  threadId: string,
+  message: string,
+  { onToken, onDone, signal, turnId, regenerate = false }: ChatStreamOptions
+): Promise<void> {
+  const url = client.getUri({ url: '/api/chat/stream' })
+  const startedAt = performance.now()
+  let headersAt: number | null = null
+  let firstTokenAt: number | null = null
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        Accept: 'text/event-stream',
+        'Content-Type': 'application/json',
+        'X-TalkMate-Request': '1',
+      },
+      body: JSON.stringify({ thread_id: threadId, message, turn_id: turnId, regenerate }),
+      signal,
+    })
+    headersAt = performance.now()
+  } catch (error) {
+    if (signal?.aborted) throw error
+    throw new Error('无法连接 TalkMate 后端，请确认服务已启动。')
+  }
+  if (signal?.aborted) throw signal.reason
+  if (!response.ok) {
+    if (response.status === 401) {
+      window.dispatchEvent(new Event('talkmate:session-expired'))
+    }
+    const data = (await response.json().catch(() => null)) as { detail?: unknown } | null
+    const fallback = response.status === 422 ? '请检查输入内容和长度。' : 'TalkMate 暂时无法完成请求。'
+    throw new Error(typeof data?.detail === 'string' ? data.detail : fallback)
+  }
+  if (!response.body || !response.headers.get('Content-Type')?.startsWith('text/event-stream')) {
+    throw new Error('服务器未返回聊天流，请刷新会话后重试。')
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let event = ''
+  let data: string[] = []
+
+  function dispatch(): boolean {
+    const name = event
+    const payload = data.join('\n')
+    event = ''
+    data = []
+    if (!payload || !['token', 'done', 'error'].includes(name)) return false
+    const value = JSON.parse(payload) as Record<string, unknown>
+    if (name === 'error') {
+      throw new Error(typeof value.detail === 'string' ? value.detail : '生成回复失败，请重试。')
+    }
+    if (name === 'token') {
+      if (typeof value.delta !== 'string') throw new Error('收到无效的聊天回复。')
+      if (firstTokenAt === null) firstTokenAt = performance.now()
+      onToken(value.delta)
+      return false
+    }
+    onDone(value as ChatStreamDone)
+    return true
+  }
+
+  function line(text: string): boolean {
+    if (!text) return dispatch()
+    const separator = text.indexOf(':')
+    const field = separator < 0 ? text : text.slice(0, separator)
+    const value = separator < 0 ? '' : text.slice(separator + 1).replace(/^ /, '')
+    if (field === 'event') event = value
+    if (field === 'data') data.push(value)
+    return false
+  }
+
+  try {
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (signal?.aborted) throw signal.reason
+      buffer += decoder.decode(value, { stream: !done })
+      let end: number
+      while ((end = buffer.search(/[\r\n]/)) !== -1) {
+        if (!done && buffer[end] === '\r' && end === buffer.length - 1) break
+        if (line(buffer.slice(0, end))) return
+        buffer = buffer.slice(end + (buffer.slice(end, end + 2) === '\r\n' ? 2 : 1))
+      }
+      if (done) {
+        if ((buffer && line(buffer)) || dispatch()) return
+        throw new Error('回复中断，刷新会话可查看本轮是否已保存。')
+      }
+    }
+  } catch (error) {
+    if (signal?.aborted) throw error
+    if (error instanceof SyntaxError || error instanceof TypeError) {
+      throw new Error('聊天流读取失败，刷新会话可查看本轮是否已保存。')
+    }
+    throw error
+  } finally {
+    if (import.meta.env.DEV) {
+      console.debug('[TalkMate Stream]', {
+        threadId,
+        headersMs: headersAt === null ? null : Math.round(headersAt - startedAt),
+        ttftMs: firstTokenAt === null ? null : Math.round(firstTokenAt - startedAt),
+        totalMs: Math.round(performance.now() - startedAt),
+      })
+    }
+    await reader.cancel().catch(() => {})
+    reader.releaseLock()
+  }
+}
+
+export const talkmate = {
+  chatStream,
+  health: () => request<HealthStatus>('get', '/health', { timeout: 5000 }),
+  account: () => request<Account>('get', '/api/auth/me', { timeout: 5000 }),
+  login: (data: Credentials) => request<Account>('post', '/api/auth/login', { data, timeout: 15000 }),
+  register: (data: Credentials) => request<Account>('post', '/api/auth/register', { data, timeout: 15000 }),
+  logout: () => request<void>('post', '/api/auth/logout', { timeout: 15000 }),
+  sessions: (options?: RequestOptions) => request<Session[]>('get', '/api/chat/sessions', options),
+  deleteSession: (threadId: string, { signal }: { signal?: AbortSignal } = {}) =>
+    request<void>('delete', threadPath(threadId), {
+      signal,
+      validateStatus: (status) => status === 204,
+    }),
+  chat: (threadId: string, message: string) =>
+    request<ChatResult>('post', '/api/chat', {
+      data: { thread_id: threadId, message },
+    }),
+  history: (threadId: string, options?: RequestOptions) =>
+    request<HistoryResponse>('get', threadPath(threadId) + '/history', options),
+  reviews: (threadId: string, options?: RequestOptions) =>
+    request<Review[]>('get', threadPath(threadId) + '/reviews', options),
+  memories: (options?: RequestOptions) => request<Memory[]>('get', '/api/memory', options),
+  memory: (memoryId: string, options?: RequestOptions) =>
+    request<MemoryResponse>('get', memoryPath(memoryId), options),
+  proposeMemory: (threadId: string, options?: RequestOptions) =>
+    request<MemoryResponse>('post', threadPath(threadId) + '/memory/candidates', options),
+  reviewMemory: (
+    memoryId: string,
+    revision: number,
+    action: MemoryAction,
+    { topic, observation, reason }: MemoryChanges = {},
+    { signal }: { signal?: AbortSignal } = {}
+  ) =>
+    request<MemoryReviewResponse>('post', memoryPath(memoryId) + '/' + action, {
+      data: { revision, topic, observation, reason },
+      signal,
+    }),
+}

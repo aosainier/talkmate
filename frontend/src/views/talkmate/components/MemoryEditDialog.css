@@ -1,0 +1,76 @@
+.tm-memory-dialog {
+  width: min(480px, 92vw);
+  max-height: 90dvh;
+  padding: 20px;
+  border: 1px solid var(--tm-border);
+  border-radius: 16px;
+  background: var(--tm-surface);
+  color: var(--tm-ink);
+  box-shadow: var(--tm-shadow-lg);
+}
+
+.tm-memory-dialog::backdrop {
+  background: rgba(20, 18, 16, 0.52);
+  backdrop-filter: blur(4px);
+}
+
+.tm-memory-dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.tm-memory-dialog h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 650;
+}
+
+.tm-edit-form {
+  display: grid;
+  gap: 10px;
+  font-size: 15px;
+  color: var(--tm-ink);
+}
+
+.tm-edit-form label {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--tm-ink-2);
+}
+
+.tm-edit-form input,
+.tm-edit-form textarea {
+  width: 100%;
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 15.5px;
+  color: var(--tm-ink);
+  background: var(--tm-bg);
+  border: 1px solid var(--tm-border-strong);
+  border-radius: 10px;
+  resize: vertical;
+}
+
+.tm-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.tm-ghost-btn {
+  min-height: 42px;
+  padding: 7px 14px;
+  border: 1px solid var(--tm-border-strong);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--tm-ink-2);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.tm-ghost-btn:hover {
+  background: var(--tm-surface-hover);
+}

@@ -2,8 +2,14 @@
 .env
 .env.*
 !.env.example
+!frontend/.env.example
 *.pem
 *.key
+*.p12
+*.pfx
+*.jks
+*.log
+*.local
 
 # Python
 __pycache__/
@@ -11,8 +17,13 @@ __pycache__/
 .venv/
 .pytest_cache/
 
-# 本机生成的前端部署产物
-/deploy/frontend/dist/
+# 前端依赖、构建产物与测试报告
+frontend/node_modules/
+frontend/dist/
+frontend/demo/dist/
+frontend/bundle-report.html
+frontend/tests/**/coverage/
+frontend/tests/e2e/reports/
 
 # 编辑器
 .idea/

@@ -1,0 +1,150 @@
+.tm-welcome {
+  width: min(100%, 980px);
+  text-align: center;
+  margin: 0 auto 24px;
+}
+
+.tm-welcome-mark {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 18px;
+  border-radius: 16px;
+  border: 1px solid var(--tm-accent-border);
+  color: var(--tm-accent);
+  background: var(--tm-accent-soft);
+  box-shadow: var(--tm-shadow-sm);
+}
+
+.tm-welcome-mark svg {
+  width: 28px;
+  height: 28px;
+}
+
+.tm-welcome h2 {
+  margin: 0;
+  font-family: var(--tm-font-serif);
+  font-size: clamp(32px, 3.4vw, 42px);
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  color: var(--tm-ink);
+}
+
+.tm-welcome > p {
+  margin: 10px 0 0;
+  font-size: 17.5px;
+  color: var(--tm-muted);
+  line-height: 1.65;
+}
+
+.tm-starters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  width: min(100%, 980px);
+}
+
+.tm-starters button {
+  display: flex;
+  position: relative;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--tm-border);
+  border-radius: 14px;
+  background: var(--tm-surface);
+  text-align: left;
+  box-shadow: var(--tm-shadow-sm);
+  transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.tm-starters button:hover {
+  border-color: var(--tm-accent-border);
+  transform: translateY(-2px);
+  box-shadow: var(--tm-shadow-md);
+}
+
+.tm-starter-copy {
+  width: 100%;
+}
+
+.tm-starters strong,
+.tm-starters small {
+  display: block;
+}
+
+.tm-starters strong {
+  margin-bottom: 4px;
+  font-size: 16.5px;
+  font-weight: 650;
+  color: var(--tm-ink);
+}
+
+.tm-starters small {
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--tm-muted);
+}
+
+.tm-starter-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+}
+
+.tm-starter-icon.clay {
+  background: var(--tm-accent-soft);
+  color: var(--tm-accent-ink);
+}
+
+.tm-starter-icon.sage {
+  background: var(--tm-good-soft);
+  color: var(--tm-good);
+}
+
+.tm-starter-icon.slate {
+  background: var(--tm-tip-soft);
+  color: var(--tm-tip);
+}
+
+.tm-starter-arrow {
+  position: absolute;
+  top: 18px;
+  right: 16px;
+  color: var(--tm-muted);
+  width: 15px;
+  height: 15px;
+  transition: transform 0.16s ease, color 0.16s ease;
+}
+
+.tm-starters button:hover .tm-starter-arrow {
+  transform: translateX(2px);
+  color: var(--tm-accent);
+}
+
+@media (max-width: 560px) {
+  .tm-starters {
+      grid-template-columns: 1fr;
+  }
+
+  .tm-starters button {
+      flex-direction: row;
+      align-items: center;
+      padding: 13px 36px 13px 14px;
+  }
+
+  .tm-starter-copy {
+      width: auto;
+      flex: 1;
+  }
+
+  .tm-starters button:hover {
+      transform: none;
+  }
+}

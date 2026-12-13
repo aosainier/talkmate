@@ -1,6 +1,0 @@
-**
-!Dockerfile
-!.dockerignore
-!default.conf
-!dist/
-!dist/**

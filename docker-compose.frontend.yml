@@ -1,11 +1,12 @@
-# 在后端 Compose 配置上叠加前端入口和部署所用的 CORS 白名单。
+# 在后端 Compose 配置上叠加前端入口和部署所用的 CORS 与代理配置。
 services:
   backend:
     environment:
       CORS_ORIGINS: "http://127.0.0.1:${TALKMATE_WEB_PORT:-8080},http://localhost:${TALKMATE_WEB_PORT:-8080}"
+      TRUSTED_PROXY_IPS: "127.0.0.1,::1,172.16.0.0/12,192.168.0.0/16,10.0.0.0/8"
 
   frontend:
-    build: ./deploy/frontend
+    build: ./frontend
     image: talkmate-frontend:local
     depends_on:
       backend:

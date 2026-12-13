@@ -1,0 +1,125 @@
+.tm-compose-area {
+  width: min(100%, 1120px);
+  padding: 10px 24px 24px;
+  margin: 0 auto;
+  flex-shrink: 0;
+}
+
+.tm-quick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-bottom: 12px;
+}
+
+.tm-quick-chips button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--tm-border);
+  border-radius: 999px;
+  background: var(--tm-surface);
+  color: var(--tm-ink-2);
+  font-size: 14.5px;
+  font-weight: 500;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.tm-quick-chips button svg {
+  width: 15px;
+  height: 15px;
+  color: var(--tm-accent);
+}
+
+.tm-quick-chips button:not(:disabled):hover {
+  border-color: var(--tm-accent-border);
+  background: var(--tm-accent-soft);
+  color: var(--tm-accent-ink);
+}
+
+.tm-composer {
+  padding: 14px 18px 12px;
+  border: 1px solid var(--tm-border-strong);
+  border-radius: 20px;
+  background: var(--tm-surface);
+  box-shadow: var(--tm-shadow-md);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.tm-composer:focus-within {
+  border-color: var(--tm-accent);
+  box-shadow: 0 0 0 3px var(--tm-accent-soft), var(--tm-shadow-md);
+}
+
+.tm-composer textarea {
+  display: block;
+  width: 100%;
+  min-height: 58px;
+  max-height: 220px;
+  padding: 2px 4px 6px;
+  color: var(--tm-ink);
+  font: inherit;
+  font-size: 17.5px;
+  line-height: 1.65;
+  resize: none;
+  border: 0;
+  background: transparent;
+}
+
+.tm-composer textarea:focus-visible {
+  outline: none;
+}
+
+.tm-composer textarea::placeholder {
+  color: var(--tm-muted);
+}
+
+.tm-composer-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding-top: 6px;
+}
+
+.tm-composer-hint {
+  padding-left: 4px;
+  color: var(--tm-muted);
+  font-size: 13.5px;
+}
+
+.tm-char-count {
+  margin-left: 8px;
+  font-style: normal;
+  color: var(--tm-warn);
+}
+
+.tm-composer-actions .tm-stop {
+  width: auto;
+  min-height: 42px;
+  padding: 8px 18px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 900px) {
+  .tm-compose-area {
+      padding-left: 16px;
+      padding-right: 16px;
+  }
+}
+
+@media (max-width: 560px) {
+  .tm-compose-area {
+      padding-bottom: 14px;
+  }
+
+  .tm-composer-hint {
+      font-size: 12px;
+  }
+
+  .tm-composer textarea {
+      font-size: 16px;
+  }
+}

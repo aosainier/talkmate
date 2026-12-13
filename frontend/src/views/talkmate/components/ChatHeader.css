@@ -1,0 +1,122 @@
+.tm-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 12px;
+  height: 68px;
+  padding: 0 28px;
+  border-bottom: 1px solid var(--tm-border);
+  background: var(--tm-bg);
+}
+
+.tm-header-title,
+.tm-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tm-header-title {
+  min-width: 0;
+}
+
+.tm-header-title h1 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--tm-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tm-header-actions {
+  flex-shrink: 0;
+}
+
+.tm-panel-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--tm-border);
+  border-radius: 10px;
+  background: var(--tm-surface);
+  color: var(--tm-ink-2);
+  font-size: 15px;
+  font-weight: 500;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.tm-panel-btn:hover {
+  background: var(--tm-surface-hover);
+}
+
+.tm-panel-btn.is-open {
+  border-color: var(--tm-accent-border);
+  background: var(--tm-accent-soft);
+  color: var(--tm-accent-ink);
+}
+
+.tm-panel-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.tm-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  border: 1px solid var(--tm-border);
+  border-radius: 999px;
+  padding: 0 13px;
+  color: var(--tm-muted);
+  background: var(--tm-surface);
+  font-size: 13.5px;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.tm-status:hover:not(:disabled) {
+  border-color: var(--tm-border-strong);
+}
+
+.tm-status i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tm-muted);
+}
+
+.tm-status.is-online i {
+  background: var(--tm-good);
+}
+
+.tm-status.is-offline i {
+  background: var(--tm-danger);
+}
+
+@media (max-width: 900px) {
+  .tm-header {
+      height: 58px;
+      padding: 0 14px;
+  }
+}
+
+@media (max-width: 560px) {
+  .tm-panel-btn-label {
+      display: none;
+  }
+
+  .tm-panel-btn {
+      padding: 0 10px;
+  }
+
+  .tm-status {
+      padding: 0 9px;
+      font-size: 12px;
+  }
+}

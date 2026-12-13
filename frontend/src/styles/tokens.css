@@ -1,0 +1,85 @@
+.tm {
+  --tm-bg: #FAF9F6;
+  --tm-sidebar-bg: #F3F0EA;
+  --tm-panel-bg: #F6F4EF;
+  --tm-surface: #FFFFFF;
+  --tm-surface-subtle: #F7F5F0;
+  --tm-surface-hover: #ECE7DE;
+  --tm-user-bubble: #EFECE5;
+
+  --tm-ink: #1C1917;
+  --tm-ink-2: #44403C;
+  --tm-muted: #78716C;
+
+  --tm-border: #E7E2D8;
+  --tm-border-strong: #D6CFC3;
+
+  --tm-accent: #C25E3A;
+  --tm-accent-hover: #A84D2D;
+  --tm-accent-soft: #F9EAE3;
+  --tm-accent-border: #ECC5B4;
+  --tm-accent-ink: #9A4122;
+
+  --tm-good: #2E7D5B;
+  --tm-good-soft: #EAF5EF;
+  --tm-warn: #B4691E;
+  --tm-warn-soft: #FDF3E7;
+  --tm-tip: #42639B;
+  --tm-tip-soft: #EDF2FA;
+  --tm-danger: #B33A46;
+  --tm-danger-soft: #FDF0F1;
+
+  --tm-shadow-sm: 0 2px 8px rgba(28, 25, 23, 0.04), 0 1px 2px rgba(28, 25, 23, 0.04);
+  --tm-shadow-md: 0 8px 28px rgba(28, 25, 23, 0.06), 0 2px 6px rgba(28, 25, 23, 0.04);
+  --tm-shadow-lg: 0 18px 44px rgba(28, 25, 23, 0.14);
+
+  --tm-font-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Inter", "Noto Sans CJK SC", system-ui, -apple-system, sans-serif;
+  --tm-font-serif: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", Georgia, "Times New Roman", serif;
+  --tm-font-mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+
+  --tm-sidebar-w: clamp(304px, 16.5vw, 360px);
+  --tm-tools-w: 340px;
+}
+
+.tm[data-theme="dark"] {
+  --tm-bg: #171614;
+  --tm-sidebar-bg: #1E1C19;
+  --tm-panel-bg: #1B1A17;
+  --tm-surface: #24221E;
+  --tm-surface-subtle: #201E1B;
+  --tm-surface-hover: #2E2B26;
+  --tm-user-bubble: #2A2723;
+
+  --tm-ink: #F2EFE9;
+  --tm-ink-2: #D6D0C6;
+  --tm-muted: #9D958B;
+
+  --tm-border: #2E2B26;
+  --tm-border-strong: #413C35;
+
+  --tm-accent: #DC7B56;
+  --tm-accent-hover: #E78C69;
+  --tm-accent-soft: rgba(220, 123, 86, 0.14);
+  --tm-accent-border: rgba(220, 123, 86, 0.34);
+  --tm-accent-ink: #F09C7B;
+
+  --tm-good: #58B88C;
+  --tm-good-soft: rgba(88, 184, 140, 0.13);
+  --tm-warn: #E2A253;
+  --tm-warn-soft: rgba(226, 162, 83, 0.13);
+  --tm-tip: #7CA2E0;
+  --tm-tip-soft: rgba(124, 162, 224, 0.13);
+  --tm-danger: #E4747F;
+  --tm-danger-soft: rgba(228, 116, 127, 0.14);
+
+  --tm-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.22);
+  --tm-shadow-md: 0 10px 28px rgba(0, 0, 0, 0.32);
+  --tm-shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.52);
+}
+
+@media (max-width: 1180px) {
+  .tm {
+      --tm-sidebar-w: 272px;
+      --tm-tools-w: 310px;
+  }
+}

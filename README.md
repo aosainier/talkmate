@@ -4,9 +4,10 @@ AI 沟通教练 —— 基于 LangGraph / Function Calling / RAG / Memory 的 Ag
 
 帮助不擅长表达的年轻男生，通过自然聊天、沟通分析、模拟练习和成长记录，逐步改善沟通能力。
 
-## 技术栈
+## 技术栈与项目结构
 
-Python 3.12 · FastAPI · LangGraph · DeepSeek（经阿里云百炼 OpenAI 兼容端点接入，配置化可切换）
+- **后端**：Python 3.12 · FastAPI · LangGraph · PostgreSQL · DeepSeek（经阿里云百炼 OpenAI 兼容端点接入，配置化可切换）
+- **前端**（[frontend/](frontend/)）：Vue 3.5 · TypeScript · Vue Router 4 · Axios · Vite 6 · Nginx
 
 ## 快速开始
 
@@ -26,6 +27,18 @@ uv run uvicorn app.main:app --reload --no-access-log
 ```
 
 启动后访问 http://127.0.0.1:8000/docs 查看自动生成的接口文档。
+
+### 账号与旧工作区
+
+更新后对现有 PostgreSQL 运行上面的初始化命令，再重启后端。前端的 `/register` 可注册并自动登录，`/login` 用于重新登录，聊天页左下角可退出。应用使用用户名和密码，账号的已保存会话、复盘和个人记忆可以跨设备读取。对外部署时使用 HTTPS 并设置 `AUTH_COOKIE_SECURE=true`。
+
+旧浏览器工作区的记录仍在数据库中。先注册目标账号，再由有数据库权限的操作者在原来使用 TalkMate 的浏览器中读取旧工作区标识（浏览器控制台中执行 `JSON.parse(localStorage.getItem('talkmate.workspace.v1'))?.userId`）。在连接同一个数据库的后端目录预览并核对记录数量和目标用户名，确认后给命令加 `--apply`。重新打开聊天页即可看到迁移的会话。
+
+```powershell
+uv run --locked python -m scripts.migrate_workspace --workspace-id <旧工作区标识> --username <账号用户名>
+```
+
+聊天和记忆接口使用登录后的会话 Cookie。浏览器自动携带 Cookie，API 客户端也应复用登录响应设置的 Cookie。写请求继续发送 `X-TalkMate-Request: 1`。
 
 ## 开发进度
 
@@ -76,7 +89,7 @@ Remove-Item Env:TALKMATE_TEST_LOCAL_POSTGRES
 
 `load_directory()` 从 `data/knowledge/` 读取 UTF-8 的 `.md` 和 `.txt` 文件。文件开头可以加一段由 `---` 包围的元数据，`title: 标题` 和 `category: 分类` 各占一行。文档 ID 是去掉扩展名的文件名。省略整个元数据块时，标题采用文件名，分类留空。空的元数据块或正文会被记录并跳过。
 
-`chunk_document()` 识别 `#` 到 `######` 的标题，在同一节内优先于 300～500 字之间的段落边界切分。长段落按 500 字上限切分，相邻块回退 50 字，短节和尾块可以直接保留。五条种子知识按主题归入三份文档。
+知识库支持 Markdown 和纯文本。切片保留标题层级，优先按段落、句末分隔知识点。短小完整的节可以直接入库，只有标题的节跳过。默认子块最多 500 字符、父块最多 1500 字符。第一版借助父块补足上下文，相邻子块默认不重叠。
 
 ```bash
 uv run python -c "from app.rag.loader import load_directory; from app.rag.chunker import chunk_document; doc = load_directory()[0]; chunks = chunk_document(doc); print(doc.title, len(chunks)); print(chunks[0][:40]); print(chunks[-1][-40:])"
@@ -93,7 +106,9 @@ uv run pytest tests/test_rag_loader.py tests/test_rag_chunker.py
 uv run python scripts/ingest_knowledge.py
 ```
 
-默认读取 `data/knowledge/`。三份种子文档应写入五个片段，向量以 `JSONB` 保存，并记录 `dim` 和 `embed_model`。重跑会按文档 ID 和片段序号覆盖当前内容，同一文档缩短时会清理旧尾块。
+默认读取 `data/knowledge/`。三份种子文档应写入五个子块。只有子块生成向量，以 `JSONB` 保存，并记录 `dim` 和 `embed_model`。检索按子块余弦分数排名，每个父块保留分数最高的命中，向模型提供父块正文。旧索引仍可按原文检索，重跑入库命令即可按新规则重建父子块，并清理多余的旧块。
+
+已有数据库升级时，在启动新版后端前先按[快速开始](#快速开始)执行一次 `init_db()`，创建父块表和关联列。重新入库也会执行数据库初始化。
 
 自定义目录用于可信本地资料，执行时加 `--trusted-local`。外部资料使用下文的[知识补充审核流程](#步骤-27-知识库持续完善)。
 
@@ -145,24 +160,24 @@ uv run python scripts/list_gaps.py --limit 20
 
 #### 步骤 15 本地验证
 
-运行快速开始里的初始化命令，为现有数据库增加 `users`、`chat_sessions` 和 `chat_messages`。`POST /api/chat` 可以在请求体里传 `user_id`。例如发送 `{"thread_id":"demo-session-1","user_id":"demo-user","message":"你好"}` 后，使用 `GET /api/chat/demo-session-1/history?user_id=demo-user` 读取聊天记录。省略 `user_id` 可以继续使用匿名会话，读取时也省略它。会话首次保存时确定归属，后续归属不匹配的读写返回 `404`。当前 `user_id` 由客户端传入，仅作为本地 Demo 的会话归属标识。
+运行快速开始里的初始化命令，为现有数据库增加 `users`、`chat_sessions` 和 `chat_messages`。登录后向 `POST /api/chat` 发送 `{"thread_id":"demo-session-1","message":"你好"}`，再用同一会话 Cookie 请求 `GET /api/chat/demo-session-1/history`。首次保存时由服务端将会话归到当前账号。读取不存在的会话或访问其他账号的会话会返回 `404`。
 
 PostgreSQL 保存完整的用户提问与助手回复。LangGraph 检查点用于单轮中间状态，每轮会从已保存的历史恢复上下文。模型失败时返回 `502`，数据库不可用时返回 `503`。如果生成期间另一轮已更新同一个会话，后提交的请求返回 `409`，调用方可以重新发送该轮消息。进入聊天分析占位流程的输入会跳过保存。
 
 #### 步骤 16 本地验证
 
-运行快速开始里的初始化命令增加个人记忆表 `user_memory`。步骤 16 使用单独的审核入口，可以在 Swagger 的 `/docs` 中操作。先用 `user_id` 发起一段包含明确沟通反馈的聊天，例如「我习惯在主持会议前先列要点」。
+运行快速开始里的初始化命令增加个人记忆表 `user_memory`。步骤 16 使用单独的审核入口，可以在 Swagger 的 `/docs` 中操作。先登录并发起一段包含明确沟通反馈的聊天，例如「我习惯在主持会议前先列要点」。
 
-1. `POST /api/chat/{thread_id}/memory/candidates` 传 `{"user_id":"demo-user"}`。从这段会话提取一条候选，给出记录 `id`、`revision` 和审核提示。
-2. `POST /api/memory/{memory_id}/confirm` 传 `{"user_id":"demo-user","revision":0}`。`revision` 使用你刚看到的版本号。
+1. `POST /api/chat/{thread_id}/memory/candidates` 无需请求体。从这段会话提取一条候选，给出记录 `id`、`revision` 和审核提示。
+2. `POST /api/memory/{memory_id}/confirm` 传 `{"revision":0}`。`revision` 使用你刚看到的版本号。
 3. 如需拒绝，调用 `POST /api/memory/{memory_id}/reject`，可附上 `reason`。如需更正，调用 `POST /api/memory/{memory_id}/modify`，附上更新后的 `observation`，也可填写 `topic` 和 `reason`。更正后会生成一条待确认的个人学习案例，历史中保留原观察和反馈。
-4. `GET /api/memory/{memory_id}?user_id=demo-user` 读取当前草稿或审核状态。`GET /api/memory?user_id=demo-user` 查看已确认记录及修改历史。后续聊天再次明示相关主题时，会选用本人该主题最新的已确认观察。
+4. `GET /api/memory/{memory_id}` 读取当前草稿或审核状态。`GET /api/memory` 查看已确认记录及修改历史。后续聊天再次明示相关主题时，会选用本人该主题最新的已确认观察。
 
-草稿和版本保存在 PostgreSQL。审核图用 `interrupt()` 产出确认提示，用 `Command(resume=...)` 接收用户决定。服务重启后可以从草稿重建暂停点。匿名会话适用于普通聊天。个人记忆使用当前 Demo 的 `user_id` 归属机制。
+草稿和版本保存在 PostgreSQL。审核图用 `interrupt()` 产出确认提示，用 `Command(resume=...)` 接收用户决定。服务重启后可以从草稿重建暂停点。个人记忆由会话 Cookie 对应的账号访问。
 
 #### 步骤 17 本地验证
 
-用同一个 `thread_id` 和 `user_id` 完成一次聊天，再发「帮我复盘这次聊天」。`POST /api/chat` 返回结构化的 `review`，写入成功时包含 `id` 和 `created_at`。调用 `GET /api/chat/{thread_id}/reviews?user_id=demo-user`，应读回同一个 `id`。数据库里 `chat_reviews.source_revision` 对应复盘轮提交后的会话版本。符合条件时，响应也会带出待确认的 `memory_candidate`。
+登录后用同一个 `thread_id` 完成一次聊天，再发「帮我复盘这次聊天」。`POST /api/chat` 返回结构化的 `review`，写入成功时包含 `id` 和 `created_at`。调用 `GET /api/chat/{thread_id}/reviews`，应读回同一个 `id`。数据库里 `chat_reviews.source_revision` 对应复盘轮提交后的会话版本。符合条件时，响应也会带出待确认的 `memory_candidate`。
 
 ### 第四阶段：MCP 与持续学习
 
@@ -302,19 +317,25 @@ PostgreSQL 通过健康检查后，后端先初始化业务表，再启动 FastA
 
 #### 步骤 30 用 Nginx 容器部署前端
 
-在本机用 RuoYi Vue 项目的 npm 命令构建生产产物，Nginx 容器从 `deploy/frontend/dist` 读取产物。
+前后端位于同一仓库，`frontend/` 目录下包含 Vue 3 + TypeScript 前端工程与多阶段 `Dockerfile`。
+
+**本地联调前端**：
 
 ```powershell
-cd D:\It\pythoncode\talkMate
-$frontendDir = 'D:\It\javacode\RuoYi\RuoYi-Vue3-master\RuoYi-Vue3-master'
-$distDir = Join-Path (Get-Location).Path 'deploy\frontend\dist'
-# 首次构建且缺少依赖时，先运行 npm --prefix $frontendDir ci
-$env:VITE_TALKMATE_API_BASE = '/talkmate-api'
-npm --prefix $frontendDir run build:prod -- --outDir $distDir --emptyOutDir
+cd frontend
+npm ci
+npm run dev
+```
+
+**容器化联合部署**（在仓库根目录执行，由 Docker 多阶段构建前端并联动后端与 PostgreSQL）：
+
+```powershell
 docker compose -f docker-compose.yml -f docker-compose.frontend.yml up --build --wait --wait-timeout 120
 ```
 
-在浏览器打开 `http://127.0.0.1:8080/talkmate`。Nginx 托管前端页面，并把 `/talkmate-api/` 下的请求转给后端。叠加配置把后端 CORS 来源收紧为该端口的 `127.0.0.1` 和 `localhost`。如果 `8080` 已被占用，在 `.env` 修改 `TALKMATE_WEB_PORT` 后用同一条 Compose 命令启动。
+在浏览器打开 `http://127.0.0.1:8080/talkmate`。Nginx 托管前端页面，并把 `/talkmate-api/` 下的请求转发给后端。叠加配置会把后端 `CORS_ORIGINS` 收紧为该端口的 `127.0.0.1` 和 `localhost`，并在 `TRUSTED_PROXY_IPS` 中允许 Docker 内网代理转发真实客户端 IP。如果 `8080` 已被占用，在 `.env` 修改 `TALKMATE_WEB_PORT` 后用同一条 Compose 命令启动。
+
+> **生产部署提示**：对外部署时务必使用 HTTPS，并在 `.env` 中设置 `AUTH_COOKIE_SECURE=true`、`EXPOSE_DOCS=false`，以及将 `TRUSTED_PROXY_IPS` 严格限定为实际反向代理所在地址或网段。
 
 ```powershell
 Invoke-RestMethod http://127.0.0.1:8080/talkmate-api/health
