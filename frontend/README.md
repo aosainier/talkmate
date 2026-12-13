@@ -32,7 +32,7 @@ TalkMate 是一款 AI 沟通教练，帮你在开口前排练一段难说的对�
 
 ## 技术实现
 
-前端使用 **Vue 3.5**（Composition API、`<script setup lang="ts">`）、**TypeScript**、Vue Router 4、Axios 和 Vite 6。界面使用自定义 CSS 和 `@element-plus/icons-vue` 图标。配套后端使用 Python、FastAPI、LangGraph 和 PostgreSQL，单独维护。
+前端使用 **Vue 3.5**（Composition API、`<script setup lang="ts">`）、**TypeScript**、Vue Router 4、Axios 和 Vite 6。界面使用自定义 CSS 和 `@element-plus/icons-vue` 图标。配套后端位于仓库根目录，使用 Python、FastAPI、LangGraph 和 PostgreSQL。
 
 ```mermaid
 flowchart LR
@@ -62,7 +62,7 @@ flowchart LR
 
 ## 本地运行
 
-在前端仓库根目录执行以下命令。推荐使用 Node.js 22 和 npm。使用 Node.js 18 时，ESLint 工具链需要 18.18.0 或更高的 18.x 版本。
+在 `frontend/` 目录执行以下命令。推荐使用 Node.js 22 和 npm。
 
 ```sh
 npm ci
@@ -96,8 +96,7 @@ npm run dev:frontend
 如果 FastAPI 已经运行，启动脚本会检查 `/health` 和 `/api/auth/me` 并复用服务。需要自动启动本地后端时，先准备好开发环境。
 
 1. 安装 Python、uv 和 PostgreSQL，启动 PostgreSQL 并创建开发数据库。
-2. 将带有账号接口的 TalkMate 后端放在前端项目同级的 `talkmate-backend/`，或按下方示例指定路径。
-3. 在后端目录按其配置模板设置 `DATABASE_URL` 和模型服务凭证。前端的 `VITE_*` 变量只用于公开配置。
+2. 在仓库根目录按 [后端配置模板](../.env.example)设置 `DATABASE_URL` 和模型服务凭证。前端的 `VITE_*` 变量只用于公开配置。
 
 ```sh
 npm run dev
@@ -117,7 +116,7 @@ uv run --locked python -c "from app.core.db import init_db; init_db()"
 
 | 变量 | 默认值 | 用途 |
 | --- | --- | --- |
-| `TALKMATE_BACKEND_DIR` | `../talkmate-backend` | 供启动脚本定位后端，相对路径从前端项目根目录算起。 |
+| `TALKMATE_BACKEND_DIR` | `..` | 供启动脚本定位后端，相对路径从前端项目根目录算起。 |
 | `VITE_TALKMATE_PROXY_TARGET` | `http://127.0.0.1:8000` | Vite 的代理目标，也是联调脚本检查后端的地址。 |
 | `VITE_TALKMATE_API_BASE` | `/talkmate-api` | 浏览器请求前缀。使用内置代理时保留默认值。 |
 
@@ -143,18 +142,17 @@ npm run test:e2e
 
 ## 容器化部署
 
-仓库包含多阶段构建的 [Dockerfile](./Dockerfile)、关闭 SSE 代理缓冲并支持 History 路由的 [nginx.conf](./nginx.conf)，以及编排前端、后端与 PostgreSQL 的 [docker-compose.yml](./docker-compose.yml)。将后端仓库放在同级 `../talkmate-backend`（或设置 `TALKMATE_BACKEND_DIR`）并准备好后端 `.env` 后，可直接一键启动：
+前端包含多阶段构建的 [Dockerfile](./Dockerfile) 和支持 History 路由与 SSE 反代的 [nginx.conf](./nginx.conf)。配置仓库根目录的 `.env` 后，从仓库根目录启动完整服务。
 
 ```sh
-docker compose up -d --build
+docker compose -f docker-compose.yml -f docker-compose.frontend.yml up --build --wait --wait-timeout 120
 ```
 
-启动后访问 `http://127.0.0.1:8080`。GitHub Actions 工作流（[.github/workflows/ci.yml](./.github/workflows/ci.yml)）会在 push 和 PR 时自动执行 `lint`、`typecheck`、`test`、构建和 Compose 校验。
+启动后访问 `http://127.0.0.1:8080`。[GitHub Actions 工作流](../.github/workflows/ci.yml)会在 push 和 PR 时自动执行 `lint`、`typecheck`、`test`、构建和 Compose 校验。
 
 ## 目录结构
 
 ```text
-├── .github/workflows/ci.yml     GitHub Actions CI 检查
 ├── demo/                        演示入口、虚构案例与本地交互
 ├── docs/                        README 截图
 ├── src/
@@ -174,7 +172,6 @@ docker compose up -d --build
 │   └── analyze.mjs               构建体积分析
 ├── Dockerfile                    前端多阶段构建镜像
 ├── nginx.conf                    Nginx 静态托管、History 路由与 SSE 反代
-├── docker-compose.yml            web + api + postgres 一键编排
 ├── vite.demo.config.js           演示专用构建配置
 └── vite.config.js                Vue 插件、路径别名与代理
 ```
