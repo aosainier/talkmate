@@ -120,13 +120,57 @@
           </p>
         </template>
       </div>
+
+      <details
+        v-if="message.role === 'assistant' && message.citations?.length"
+        class="tm-citations"
+      >
+        <summary class="tm-citations-summary">
+          <Document aria-hidden="true" class="tm-citations-icon" />
+          <span class="tm-citations-label">参考依据（{{ message.citations.length }}）</span>
+          <span class="tm-citations-preview">
+            <span
+              v-for="(item, pIndex) in message.citations.slice(0, 2)"
+              :key="String(item.doc_id) + ':' + String(item.parent_id) + ':p' + pIndex"
+              class="tm-citations-pill"
+            >
+              《{{ item.title }}》
+            </span>
+          </span>
+          <ArrowRight aria-hidden="true" class="tm-citations-chevron" />
+        </summary>
+        <ul class="tm-citations-list">
+          <li
+            v-for="(item, cIndex) in message.citations"
+            :key="String(item.doc_id) + ':' + String(item.parent_id) + ':' + cIndex"
+            class="tm-citation-card"
+          >
+            <div class="tm-citation-meta">
+              <strong class="tm-citation-title">《{{ item.title }}》</strong>
+              <span v-if="item.category" class="tm-citation-category">{{ item.category }}</span>
+              <code class="tm-citation-parent">父块 #{{ item.parent_id }}</code>
+            </div>
+            <div v-if="item.section_heading" class="tm-citation-heading">
+              {{ item.section_heading }}
+            </div>
+            <p v-if="item.snippet" class="tm-citation-snippet">{{ item.snippet }}</p>
+          </li>
+        </ul>
+      </details>
     </div>
   </article>
 </template>
 
 <script setup lang="ts">
 import { h, onUnmounted, shallowRef } from 'vue'
-import { ChatDotRound, Check, CopyDocument, RefreshRight } from '@element-plus/icons-vue'
+import {
+  ArrowRight,
+  ChatDotRound,
+  Check,
+  CopyDocument,
+  Document,
+  RefreshRight,
+} from '@element-plus/icons-vue'
 import type { ChatMessage } from '@/api/talkmate'
 import type { InlineRun, MessageBlock } from '@/views/talkmate/formatMessage'
 

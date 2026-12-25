@@ -116,7 +116,9 @@ def test_full_tool_loop(make_graph, fake_web_search):
     assert isinstance(tool_msg, ToolMessage)
     assert "开放式问题" in tool_msg.content
     assert "《开场与破冰》" in tool_msg.content
-    assert tool_msg.artifact == {"status": "hit"}
+    assert tool_msg.artifact["status"] == "hit"
+    assert tool_msg.artifact["citations"][0]["title"] == "开场与破冰"
+    assert tool_msg.artifact["citations"][0]["parent_id"] == "opening#c1"
     assert result["messages"][-1].content == "最终回答：用开放式问题接住冷场。"
 
     # LLM 被调用两次；第二次调用时模型看到了工具结果（回填生效）

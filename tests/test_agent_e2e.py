@@ -184,7 +184,9 @@ def test_chat_uses_postgres_knowledge_and_keeps_tool_messages_out_of_history(
     assert tool_result.artifact["status"] == "hit"
     assert title in tool_result.content and content in tool_result.content
     fake_web_search.assert_not_called()
-    assert history == [
-        {"role": "user", "content": message},
-        {"role": "assistant", "content": result["reply"]},
-    ]
+    assert result["citations"][0]["title"] == title
+    assert result["citations"][0]["doc_id"] == "e2e-opening"
+    assert history[0] == {"role": "user", "content": message}
+    assert history[1]["role"] == "assistant"
+    assert history[1]["content"] == result["reply"]
+    assert history[1]["citations"][0]["title"] == title

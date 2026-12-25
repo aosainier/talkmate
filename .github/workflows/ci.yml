@@ -15,7 +15,7 @@ jobs:
       TALKMATE_TEST_LOCAL_POSTGRES: "1"
     services:
       postgres:
-        image: postgres:17-bookworm
+        image: pgvector/pgvector:pg17
         env:
           POSTGRES_DB: talkmate
           POSTGRES_USER: talkmate

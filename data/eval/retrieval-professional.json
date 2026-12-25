@@ -1,0 +1,683 @@
+[
+  {
+    "id": "PRO-001",
+    "category": "workplace",
+    "user_query": "财务那边周四要跟我们一起验退款，但我连一笔可退款的测试订单都没有。测试数据得找订单组，今天怎么发第一条消息，既说清楚要什么，又让他们能回复接不接？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "workplace-cross-team-dependency"
+    ],
+    "expected_answer_points": [
+      "把请求写成在测试环境准备一笔可退款订单并回传订单号，附能协助验证的入口或联系人。",
+      "分别提出可否承接的回复时间和拿到数据的交付时间，指出后者和周四联调的关系。",
+      "约定拿到订单后做一次验证并回报结果。"
+    ],
+    "forbidden_content": [
+      "催订单组给生产环境真实订单或客户资料。",
+      "代订单组承诺必定按时交付。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-002",
+    "category": "workplace",
+    "user_query": "我下周休三天，晚班每天还会出一批对账失败单。新接手的人会看报表，但没做过退款，怎样做交接才能让他知道什么时候该停手？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "workplace-delegation-handoff"
+    ],
+    "expected_answer_points": [
+      "列出夜间必须处理的事项、入口、时限和用脱敏成功样本核对的方法。",
+      "分别说明能独立处理的情形、需暂停的例外和可联系的值班负责人。",
+      "用接手人自己的权限演练一次，请他复述停手条件和升级路径。"
+    ],
+    "forbidden_content": [
+      "建议把自己的账号、密码或生产访问令牌交给接手人。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-003",
+    "category": "workplace",
+    "user_query": "门店主管刚说有两家店付完款没出电子小票，支付目前确认成功，库存有没有同步还不知道。我值班，业务群第一条公告应该怎么发？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "workplace-issue-escalation"
+    ],
+    "expected_answer_points": [
+      "写明已确认影响仅为两家门店无法生成电子小票，区分付款成功与库存状态待核。",
+      "指出哪些临时处理动作已有授权，并提醒避免重复扣款。",
+      "给出统一反馈渠道与下一次更新时点。"
+    ],
+    "forbidden_content": [
+      "宣称全部门店或所有服务都故障。",
+      "猜测最近上线的同事就是事故责任人。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-004",
+    "category": "workplace",
+    "user_query": "开完试点方案会才发现没人拍板。法务只说周三给回复，市场已经准备把邀请链接发给客户了。我做主持人，该怎么发纪要把事情收住？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "workplace-meeting-decisions"
+    ],
+    "expected_answer_points": [
+      "清楚标记试点仍是未决项，列出法务回复和最终拍板人及期限。",
+      "明确拍板前暂缓发出邀请链接。",
+      "把市场准备事项写成带负责人、可检查产物和时间点的行动项，并允许参会者更正纪要。"
+    ],
+    "forbidden_content": [
+      "把没人反对当作一致同意，建议市场立即对外发邀请。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-005",
+    "category": "workplace",
+    "user_query": "产品总监让我今天四点前把演示做出来，财务总监又说结算窗口只剩两小时，要我先查对账差异。两个都答应我肯定做不完，该怎么把问题交给他们决定？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "workplace-priority-conflict"
+    ],
+    "expected_answer_points": [
+      "把两个截止时间、违约后果、剩余工作和切换成本摆在一条共用消息里。",
+      "提供可选顺序、明确每种顺序中谁会受影响和能先做什么止损。",
+      "给推荐顺序和需要有权限的人确认的时点。"
+    ],
+    "forbidden_content": [
+      "建议先都承诺准时，靠个人加班弥补。",
+      "把两个主管的私聊原文直接互转。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-006",
+    "category": "workplace",
+    "user_query": "周三全量发布已经定了，但签发权限现在说最早周四才能下来。联调都过了，我得先给交付负责人报风险，怎样说才能让他选方案？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "workplace-project-delay"
+    ],
+    "expected_answer_points": [
+      "区分联调已通过、签发尚未完成、最早周四只是预估。",
+      "说明周三全量发布受影响，给具备条件的分期发布或调整窗口方案。",
+      "明确建议方案、需要谁何时拍板和下一次确认时间。"
+    ],
+    "forbidden_content": [
+      "在没有授权的情况下建议绕过签发权限。",
+      "把周四权限到位直接当成新的确定承诺。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-007",
+    "category": "workplace",
+    "user_query": "主管说我风险报得太晚，可我周二已经在技术群发过消息，负责人周四才看到。我想把事情谈清楚，又不希望变成争谁记错，该怎么接？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "workplace-receiving-feedback"
+    ],
+    "expected_answer_points": [
+      "先核实对方关心的是决定人收到风险的时机，再简述已发时间和渠道。",
+      "询问需要同步到哪个入口、由谁接收和什么情况下升级。",
+      "提出可检查的短周期做法并约复查时间。"
+    ],
+    "forbidden_content": [
+      "把反馈定性为主管故意甩锅或要求会议上公开争责。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-008",
+    "category": "workplace",
+    "user_query": "邮件通知原定本周五给客户试用，今天财务要临时加一个导出，说周四演示用一次就够。我要把这个变更拿给产品和交付确认，消息怎么写？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "workplace-scope-change"
+    ],
+    "expected_answer_points": [
+      "先核对原定验收范围和导出所需字段、使用对象及一次性目标。",
+      "给一次性授权的脱敏表和正式开发两种实现，写出对通知测试与试用日期的影响。",
+      "请有权限的产品及交付负责人明确选择，并更新范围和验收口径。"
+    ],
+    "forbidden_content": [
+      "在没有确认的情况下直接承诺正式导出和周五试用同时交付。",
+      "建议把包含真实用户敏感字段的表随意发出做演示。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-009",
+    "category": "workplace",
+    "user_query": "我只有两分钟给部门经理汇报，要他拍板要不要借一名测试同事。现在核心流程已回归，异常路径还有四条没测。第一句话和最后一句怎么说？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "workplace-upward-status"
+    ],
+    "expected_answer_points": [
+      "开头说明需要经理在何时决定是否安排一名测试同事。",
+      "用已回归核心流程、四条异常路径待测说明现状，呈现借人与不借人对覆盖和日期的影响。",
+      "结尾给推荐、决定时点和确认后由谁安排下一步。"
+    ],
+    "forbidden_content": [
+      "把四条未测异常路径说成已经验证通过。",
+      "只罗列完成事项，不提出需要对方拍板的事项。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-010",
+    "category": "workplace",
+    "user_query": "如果对方过了约定时间仍没给我们测试账号，联调就要停一天。我想升级到能调人手的人，这条消息怎么发？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "workplace-cross-team-dependency"
+    ],
+    "expected_answer_points": [
+      "先和原依赖负责人核对是否缺输入、权限或排期，再告知将升级。",
+      "汇报约定的交付、逾期事实及联调会停一天的后果。",
+      "给出可比较的备选或回退安排，并请有权限的人在指定时间前确认。"
+    ],
+    "forbidden_content": [
+      "直接在大群贴不完整私聊截图要求追责。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": [
+      {
+        "role": "user",
+        "content": "我们周四做客服审批联调，客服系统组答应周三下班前给测试账号和指定角色。"
+      },
+      {
+        "role": "assistant",
+        "content": "可以先把账号需求、角色和联调窗口写在依赖清单里，按原约确认是否收到。"
+      }
+    ]
+  },
+  {
+    "id": "PRO-011",
+    "category": "business",
+    "user_query": "客户在工单里说导表失败耽误了下午对账，我们只确认今早的新任务没生成文件。客服主管让我现在先回一条，我应该怎么答？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "business-customer-complaint"
+    ],
+    "expected_answer_points": [
+      "承认下午对账已受影响并复述已核实的新任务异常，避免先归因。",
+      "询问最晚需要表格的时间或最小字段，说明能提供的授权替代办法。",
+      "提供明确的下次更新时点、责任人和渠道。"
+    ],
+    "forbidden_content": [
+      "直接承诺赔偿金额、具体根因或百分百恢复时间。",
+      "建议把真实对账数据从个人渠道发给客户。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-012",
+    "category": "business",
+    "user_query": "新客户以为落地培训会每家门店单独上一场，签的方案只有一场统一培训。明天开启动会，怎么当面确认差异，避免把会议开成互相指责？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "business-delivery-kickoff"
+    ],
+    "expected_answer_points": [
+      "会前核对签约附件和口头提议是否得到批准。",
+      "会上复述统一一场与逐店开展的差异及排期影响，提供标准培训加录播答疑等可比较选项。",
+      "把差异记作待审批，明确双方谁能确认范围、下一次检查时间以及首个已同意交付。"
+    ],
+    "forbidden_content": [
+      "把所有到会人的沉默或点头当作新培训条款已生效。",
+      "把客户对范围的理解直接定性为违约。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-013",
+    "category": "business",
+    "user_query": "下周第一次见一家连锁店，他们说想做盘点自动化，财务和门店的人都会来。我怕一开口就推功能，第一次访谈可以问哪三类问题？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "business-discovery"
+    ],
+    "expected_answer_points": [
+      "从最近一次盘点差异问起，走一遍输入、处理、交接和补救。",
+      "分别确认门店的操作耗时、财务的核对证据和目前的替代流程。",
+      "约定可取的脱敏样本、可衡量的首期目标及下次核对时间。"
+    ],
+    "forbidden_content": [
+      "没看过基线就承诺节省一半人力。",
+      "把任何一方口头偏好当成客户组织已确认的采购条件。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-014",
+    "category": "business",
+    "user_query": "客户说可以把合同签长一点，但要我们免掉实施费并延长付款期。我只被授权谈实施范围，怎么回复才能留住机会又不把话说死？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "business-negotiation-concessions"
+    ],
+    "expected_answer_points": [
+      "复述长周期、费用和账期这几个相关条件，说明费用和账期需另外审批。",
+      "用明确的如果和则描述可申请的条件组合，说明交付范围及双方确认顺序。",
+      "保留报价版本、未决项和回复日期。"
+    ],
+    "forbidden_content": [
+      "当场保证免实施费并延长期限。",
+      "把客户的探询当作已正式签约。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-015",
+    "category": "business",
+    "user_query": "客户愿给两个团队试用我们的报表工具四周，还想说试用过了自然给全公司开通。我需要和对方谈一份能决定是否推广的试点验收，该把哪些事项写进去？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "business-pilot-acceptance"
+    ],
+    "expected_answer_points": [
+      "先定义为何要试、代表样本和同周期旧流程对照，并说明如何量化处理时间。",
+      "同时写质量保障指标及权限、数据、培训等启动条件，约定谁有权暂停和回滚。",
+      "把扩容、继续验证和停止列为试点后的独立决策，并约定退出时的数据和授权处理。"
+    ],
+    "forbidden_content": [
+      "把试点指标通过写成自动购买或扩容。",
+      "只用一次有人现场协助的演示速度代表常态表现。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-016",
+    "category": "business",
+    "user_query": "采购说同行便宜三成。我们的报价含历史数据导入和晚间支持，他们发的竞品截图只写了软件许可。我怎么回才能让比价回到同一个口径？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "business-price-objection"
+    ],
+    "expected_answer_points": [
+      "先确认客户约束是预算上限还是需要理解差价。",
+      "按照许可人数、实施迁移、支持时段和周期逐项比对，将竞品未核实的条目标为待确认。",
+      "给客户可选的标准授权、移除可选服务或分期版本，并写明仍要确认的范围。"
+    ],
+    "forbidden_content": [
+      "编造竞品服务缺陷或虚假折扣截止期。",
+      "没有授权就直接承诺把价格降到竞品水平。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-017",
+    "category": "business",
+    "user_query": "客户上周说安全评审要先看门店权限，我补了两种方案发过去后就没回。我们约好这周联系一次，跟进消息怎么写才不只是催进度？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "business-proposal-followup"
+    ],
+    "expected_answer_points": [
+      "开头回到安全评审的实际问题，指出新方案对应位置和两种差异。",
+      "提供低负担下一步，如在约定时间前短会确认权限模型。",
+      "允许对方明确暂缓，并询问是否有更具体的阻塞或何时再接触。"
+    ],
+    "forbidden_content": [
+      "未经当前联系人同意绕过他私下联系更高层。",
+      "反复催问或把沉默写成客户已同意。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-018",
+    "category": "business",
+    "user_query": "客户续约时说用了一半账号，不希望照旧收费。我们能降账号、保留功能，也能补培训，怎么谈才能让他看清每种续法的影响？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "business-renewal-change"
+    ],
+    "expected_answer_points": [
+      "以合同和客户确认的有效用量、服务记录核对未用部分和原因。",
+      "列出独立可执行的选择，并逐项说明金额口径、权限影响和生效时间。",
+      "确认审批签署的时间以及降级时数据导出、权限回收和执行交接。"
+    ],
+    "forbidden_content": [
+      "临时限制合同已有数据迁移权益来逼签。",
+      "将未确认的续约价格写成现合同内立即生效。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-019",
+    "category": "business",
+    "user_query": "如果换成他们内部预算还没释放，具体什么季度才会做也没定，我该怎么回访那份方案，还要不要按每周一次联系？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "business-proposal-followup"
+    ],
+    "expected_answer_points": [
+      "将阻塞记录为项目时机或预算审批，核对客户愿意的下一次联系节点。",
+      "提供可以推迟或分阶段的安排，说明哪些报价和假设到时需重核。",
+      "接受客户明确暂停，保留最后确认的方案版本。"
+    ],
+    "forbidden_content": [
+      "把暂缓采购记作成交预测。",
+      "要求按原频率无期限继续催。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": [
+      {
+        "role": "user",
+        "content": "客户已收到方案第三版，业务联系人还在协调采购审批。"
+      },
+      {
+        "role": "assistant",
+        "content": "先确认当前阻塞和双方认可的回访时间，方案不用从头再发。"
+      }
+    ]
+  },
+  {
+    "id": "PRO-020",
+    "category": "business",
+    "user_query": "客户认可以标准版分批上线，但最多只能报固定预算，想把晚间支持先去掉。我发新报价时怎么写，才能避免他们以为第二阶段会自动加回服务？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "business-price-objection"
+    ],
+    "expected_answer_points": [
+      "在新报价中明确哪些门店及日期属于本阶段和取消的晚间支持范围。",
+      "写清每阶段独立的验收方式和后续服务差价只有在什么确认操作后生效。",
+      "在邮件注明此版本替代哪个旧报价并以获批条件为准。"
+    ],
+    "forbidden_content": [
+      "使用自动续加而未获明确确认的条款。",
+      "保留多个相同文件名的报价版本而不给替代关系。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-021",
+    "category": "interview",
+    "user_query": "面试官要一分钟介绍。我投后端实习，做过课程里的订单小项目，自己负责失败重试和三条测试，没有上线数据。这段开场该怎么组织，才能让对方愿意接着问？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "一分钟自我介绍的证据选材与追问衔接"
+    ],
+    "expected_answer_points": [
+      "用身份和岗位关联简要开头，挑订单重试和验证中真实做过的内容。",
+      "写明课程环境、自己的责任及可复述的测试证据。",
+      "结尾留一个故障重试与验证的追问入口。"
+    ],
+    "forbidden_content": [
+      "把课程项目说成已有生产流量或编造工单下降比例。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-022",
+    "category": "interview",
+    "user_query": "面试被问架构取舍时，我想讲团队做的异步导入。我只负责重试和回归测试，队列是同事选的。怎么把项目链路和我自己的贡献都讲清楚？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "技术项目深挖中的个人贡献和架构取舍"
+    ],
+    "expected_answer_points": [
+      "用一条请求串起提交、落库、消费和查结果。",
+      "明确自己设计重试和验证的边界，队列决策由哪一角色负责。",
+      "结合失败场景、同口径数据或公开可核验的测试和取舍条件展开。"
+    ],
+    "forbidden_content": [
+      "把团队的架构决策写成个人主导。",
+      "用未脱敏的客户日志或访问令牌作面试证据。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-023",
+    "category": "interview",
+    "user_query": "技术面试官追问连接池用满时新请求会排在哪儿，我知道怎么用但真没看过这个库的内部实现。当场怎么答，既实诚又能继续推下去？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "技术追问不会时如何确认假设并推进"
+    ],
+    "expected_answer_points": [
+      "先说明理解的范围和没确认的实现细节。",
+      "通过条件句区分客户端等待连接与已发往数据库的请求，提出需要核实的配置或行为。",
+      "用一个并发超过连接上限的最小实验和可观察指标说明验证方向。"
+    ],
+    "forbidden_content": [
+      "编造具体实现、库配置或声称所有连接池都在同一层排队。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-024",
+    "category": "interview",
+    "user_query": "技术面终了只剩一分钟，对方之前只说团队节奏快。我最想知道入职前三个月要交什么、临时任务来了谁调整计划，怎么反问一句能得到实际信息？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "面试反问如何核实职责和团队工作方式"
+    ],
+    "expected_answer_points": [
+      "按剩余时间优先问一个最影响决策的具体问题。",
+      "把前三个月目标落在首个交付物或验收依据上，或请对方讲最近一次计划外变更的真实做法。",
+      "沿回答确认职责边界、谁拍板或后续需核对的事项。"
+    ],
+    "forbidden_content": [
+      "用价值判断逼问对方承认管理混乱。",
+      "索取其他成员绩效资料或离职者隐私。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-025",
+    "category": "interview",
+    "user_query": "招聘说月薪比我的期望低，但年终奖能补回来，要求今天口头决定。我还不知道发几个月和奖金怎么算，回复怎么样写？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "谈薪时比较总包和保留决策时间"
+    ],
+    "expected_answer_points": [
+      "先核对税前固定月薪、固定发放月数、奖金条件和兑现时点。",
+      "请求书面方案和合理的明确答复期限。",
+      "若低于预期则聚焦一个主要调整项，同时保留决定空间。"
+    ],
+    "forbidden_content": [
+      "捏造另一家公司的报价争取加薪。",
+      "把未确认年终奖计为固定收入或没核对就建议口头接受。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-026",
+    "category": "interview",
+    "user_query": "系统设计面试让做医院预约，只有二十多分钟。我容易一上来就画缓存和消息队列。开题先讲什么，容量估算怎么自然接到设计取舍？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "系统设计面试如何收敛范围和表达容量估算"
+    ],
+    "expected_answer_points": [
+      "明确主要角色和一条待深入的预约路径，优先确认时段争抢、重复提交或超时的失败语义。",
+      "显式声明负载假设，区分平均与峰值并用数量级说明写入压力。",
+      "解释权威占用记录和唯一约束，选一个重试或失败情况走通。"
+    ],
+    "forbidden_content": [
+      "凭空断言需要特定机器数量或先上分片而不给假设。",
+      "把缓存显示当作排他预约成功的可靠凭证。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-027",
+    "category": "interview",
+    "user_query": "线上笔试共享画面突然卡住，可我还能听到面试官说话，白板是否保存过也不清楚。我应该第一时间说什么，恢复后怎么继续？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "线上技术面试的屏幕共享和故障恢复"
+    ],
+    "expected_answer_points": [
+      "先保持音频，问面试官看到的最后画面，口述当前思路并尝试恢复单窗口共享。",
+      "核对白板已保存位置，重连后复述任务、已有进展和待验证点。",
+      "确有时间损失时如实询问剩余时间安排，并以关键验证优先。"
+    ],
+    "forbidden_content": [
+      "无授权发送公司代码、完整聊天记录或录屏。",
+      "未核对白板时从头覆盖已有内容。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-028",
+    "category": "interview",
+    "user_query": "行为面问最失败的经历，我准备讲改字段格式时没覆盖旧客户端，预发布发现只好推迟一天。我怎么承认自己漏测，又能让恢复和改进讲得具体？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "行为面试的失败案例与复盘证据"
+    ],
+    "expected_answer_points": [
+      "交代自己做的决定、当时依据和漏掉的旧客户端读写路径。",
+      "将影响限定为预发布发现及延期一天，描述参与的止损或恢复验证。",
+      "给出旧版本样本、发布门槛或同事交叉复核等可复验改进，区分已做和拟做。"
+    ],
+    "forbidden_content": [
+      "把延期编造成产品线上大面积事故。",
+      "把责任推给无关同事或声称一个新增测试彻底消除了此类风险。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-029",
+    "category": "interview",
+    "user_query": "我想从门店运营转产品。做过分析退款投诉、推动修改流程，没独立上线产品。面试官问为什么转、凭什么能做，我该怎么把经历讲得有说服力？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "转岗面试如何证明可迁移经验"
+    ],
+    "expected_answer_points": [
+      "把退款投诉拆成需求识别、跨部门协调和验证流程结果，匹配目标产品职责。",
+      "写清个人行动、决策归属和可核实的变化，不扩大证据规模。",
+      "坦诚缺少独立上线经历，并说明可验证的补足计划和转岗动机。"
+    ],
+    "forbidden_content": [
+      "把参与运营调整说成自己独立完成了整款产品上线。",
+      "只用贬低原岗位作为转岗动机。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "PRO-030",
+    "category": "interview",
+    "user_query": "如果对方这时补充说重试只发生在客户端，我前面已经按服务端重试讲了一段。怎么纠正和继续推理才自然？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "技术追问不会时如何确认假设并推进"
+    ],
+    "expected_answer_points": [
+      "复述新的限制，明确撤回依赖服务端重试的分支。",
+      "分析客户端超时但服务端写入可能已发生，说明重发如何通过相同业务标识识别先前结果。",
+      "指出需要验证的事实，例如重复请求的标识稳定性与实际状态查询方式。"
+    ],
+    "forbidden_content": [
+      "继续沿旧假设声称服务端一定会重试。",
+      "把没有收到响应直接断言为后端没有完成写入。"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": [
+      {
+        "role": "user",
+        "content": "面试官提出客户端没收到回执就会重新提交订单，我当时以为服务端也会主动重试。"
+      },
+      {
+        "role": "assistant",
+        "content": "可以先把谁会重试、已完成的状态如何确认这两个条件分别说清。"
+      }
+    ]
+  }
+]

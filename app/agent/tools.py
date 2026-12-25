@@ -14,6 +14,7 @@
 
 import json
 import logging
+from contextvars import ContextVar
 from datetime import datetime
 
 from langchain_core.messages import AnyMessage, HumanMessage, ToolMessage
@@ -24,11 +25,13 @@ from pydantic import TypeAdapter, ValidationError
 
 from app.agent import mcp_client
 from app.rag.public_cases import PublicCaseUnavailable, search_public_cases
+from app.rag.query_rewrite import rewrite_query
 from app.rag.store import (
     MIN_KNOWLEDGE_SCORE,
     KnowledgeGapStoreError,
     KnowledgeSearchError,
     SearchHit,
+    build_citations,
     record_knowledge_gap,
     search_knowledge,
 )
@@ -36,6 +39,9 @@ from app.rag.web_search import WebSearchUnavailable, search_web
 
 logger = logging.getLogger(__name__)
 _SEARCH_HITS = TypeAdapter(list[SearchHit])
+_TOOL_CALL_MESSAGES: ContextVar[list[AnyMessage] | None] = ContextVar(
+    "talkmate_tool_call_messages", default=None
+)
 _MAX_TOPIC_LENGTH = 400
 _TOOL_ARGUMENTS = {
     "query_communication_knowledge": {"topic"},
@@ -51,6 +57,15 @@ def _clean_topic(value: str) -> str | None:
     return value.strip() or None
 
 
+def _state_messages(request: ToolCallRequest) -> list[AnyMessage] | None:
+    state = getattr(request, "state", None)
+    if isinstance(state, dict):
+        msgs = state.get("messages")
+        if isinstance(msgs, list):
+            return msgs
+    return None
+
+
 def validate_tool_call(request: ToolCallRequest, execute):
     """按工具名和参数白名单执行，拒绝信息只反馈给模型继续生成。"""
     call = request.tool_call
@@ -59,7 +74,11 @@ def validate_tool_call(request: ToolCallRequest, execute):
     if expected is not None and arguments.keys() == expected and all(
         isinstance(value, str) and _clean_topic(value) is not None for value in arguments.values()
     ):
-        return execute(request)
+        token = _TOOL_CALL_MESSAGES.set(_state_messages(request))
+        try:
+            return execute(request)
+        finally:
+            _TOOL_CALL_MESSAGES.reset(token)
     return ToolMessage(
         content="工具或参数不符合本轮调用要求。请使用已声明的工具及其指定参数。",
         name=call["name"], tool_call_id=call["id"], status="error",
@@ -67,10 +86,23 @@ def validate_tool_call(request: ToolCallRequest, execute):
 
 
 async def validate_tool_call_async(request: ToolCallRequest, execute):
-    checked = validate_tool_call(request, lambda permitted: permitted)
-    if isinstance(checked, ToolMessage):
-        return checked
-    return await execute(checked)
+    call = request.tool_call
+    expected = _TOOL_ARGUMENTS.get(call["name"])
+    arguments = call["args"]
+    if not (
+        expected is not None and arguments.keys() == expected and all(
+            isinstance(value, str) and _clean_topic(value) is not None for value in arguments.values()
+        )
+    ):
+        return ToolMessage(
+            content="工具或参数不符合本轮调用要求。请使用已声明的工具及其指定参数。",
+            name=call["name"], tool_call_id=call["id"], status="error",
+        )
+    token = _TOOL_CALL_MESSAGES.set(_state_messages(request))
+    try:
+        return await execute(request)
+    finally:
+        _TOOL_CALL_MESSAGES.reset(token)
 
 
 def tool_failure_message(error: Exception) -> str:
@@ -111,7 +143,7 @@ def _record_verified_gap(query: str) -> None:
 
 
 @tool(response_format="content_and_artifact")
-def query_communication_knowledge(topic: str) -> tuple[str, dict[str, str | list[str]]]:
+def query_communication_knowledge(topic: str) -> tuple[str, dict]:
     """查询内置沟通知识库，返回与主题相关的沟通知识条目。
 
     topic 传简短中文关键词，例如：冷场、开场、接话、表达好感、情绪回应。
@@ -120,22 +152,35 @@ def query_communication_knowledge(topic: str) -> tuple[str, dict[str, str | list
     cleaned = _clean_topic(topic)
     if cleaned is None:
         return "请提供简短的单行主题。", {"status": "invalid"}
+
+    effective_query = rewrite_query(cleaned, _TOOL_CALL_MESSAGES.get()) or cleaned
     try:
-        hits = _search_relevant_knowledge(cleaned)
+        hits = _search_relevant_knowledge(effective_query)
     except KnowledgeSearchError as exc:
         logger.warning("沟通知识检索失败", extra={"error_type": type(exc).__name__})
-        return "沟通知识库暂不可用。", {"status": "unavailable", "query": cleaned}
+        return "沟通知识库暂不可用。", {"status": "unavailable", "query": effective_query}
 
-    artifact: dict[str, str | list[str]] = {"status": "hit"} if hits else {"status": "miss", "query": cleaned}
+    if hits:
+        artifact: dict = {
+            "status": "hit",
+            "citations": build_citations(hits),
+        }
+        if effective_query != cleaned:
+            artifact["rewritten_query"] = effective_query
+    else:
+        artifact = {"status": "miss", "query": effective_query}
+        if effective_query != cleaned:
+            artifact["rewritten_query"] = effective_query
+
     try:
-        case_hints = search_public_cases(cleaned)
+        case_hints = search_public_cases(effective_query)
     except PublicCaseUnavailable:
         logger.warning("公共案例检索暂不可用，继续使用本轮知识检索结果。")
         case_hints = []
     if hits:
         content = "\n\n".join(f"来源：《{hit.title}》\n{hit.context}" for hit in hits)
     else:
-        content = f"知识库中暂无『{cleaned}』相关条目。"
+        content = f"知识库中暂无『{effective_query}』相关条目。"
     if case_hints:
         artifact["public_case_hints"] = case_hints
         content += "\n\n通用沟通思路（备用参考）\n" + json.dumps(case_hints, ensure_ascii=False)

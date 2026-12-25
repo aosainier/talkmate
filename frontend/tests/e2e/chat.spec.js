@@ -67,7 +67,25 @@ test('registers, logs in, reads a streamed chat reply, and signs out', async ({ 
         const chunks = [
           ['token', { delta: '先说清目标，' }],
           ['token', { delta: '再提出一个可执行的请求。' }],
-          ['done', { intent: '普通对话', can_regenerate: true, review: null, memory_candidate: null }],
+          [
+            'done',
+            {
+              intent: '问题解决',
+              can_regenerate: true,
+              review: null,
+              memory_candidate: null,
+              citations: [
+                {
+                  parent_id: 18,
+                  doc_id: 'workplace-request',
+                  title: '职场清晰表达请求',
+                  category: '职场沟通',
+                  section_heading: '先给目标再给可执行动作',
+                  snippet: '提出协作请求时，先明确背景目标，再给出具体的时间与交付动作。',
+                },
+              ],
+            },
+          ],
         ]
         await route.fulfill({
           contentType: 'text/event-stream; charset=utf-8',
@@ -111,6 +129,12 @@ test('registers, logs in, reads a streamed chat reply, and signs out', async ({ 
   const transcript = page.getByRole('region', { name: '聊天记录' })
   await expect(transcript.getByText(question, { exact: true })).toBeVisible()
   await expect(transcript.getByText(reply, { exact: true })).toBeVisible()
+  const citationSummary = transcript.locator('summary.tm-citations-summary')
+  await expect(citationSummary).toContainText('参考依据（1）')
+  await citationSummary.click()
+  await expect(transcript.locator('.tm-citation-parent')).toHaveText('父块 #18')
+  await expect(transcript.locator('.tm-citation-title')).toHaveText('《职场清晰表达请求》')
+  await expect(transcript.locator('.tm-citation-snippet')).toContainText('先明确背景目标')
   await logout.click()
   await expect(page).toHaveURL(/\/login$/)
   await expect(page.getByRole('heading', { name: '登录 TalkMate' })).toBeVisible()

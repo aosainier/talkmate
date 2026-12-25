@@ -19,6 +19,7 @@ class StoredMessage:
 
     role: Literal["user", "assistant"]
     content: str
+    citations: list[dict] | None = None
 
 
 @dataclass(frozen=True)
@@ -156,10 +157,10 @@ def read_history(
         with get_connection() as connection:
             rows = connection.execute(
                 """
-                SELECT s.user_id, s.revision, m.role, m.content, m.stream_turn_id, m.id, s.deleted_at
+                SELECT s.user_id, s.revision, m.role, m.content, m.stream_turn_id, m.id, s.deleted_at, m.citations
                 FROM chat_sessions s
                 LEFT JOIN LATERAL (
-                    SELECT id, role, content, stream_turn_id FROM chat_messages
+                    SELECT id, role, content, stream_turn_id, citations FROM chat_messages
                     WHERE thread_id = s.thread_id AND s.user_id IS NOT DISTINCT FROM %s
                       AND s.deleted_at IS NULL
                     ORDER BY id DESC LIMIT %s
@@ -184,7 +185,15 @@ def read_history(
         turn_id = rows[-1][4] or _legacy_turn_id(thread_id, rows[-1][5])
     return SessionHistory(
         revision=revision,
-        messages=[StoredMessage(role, content) for _, _, role, content, *_ in rows if role is not None],
+        messages=[
+            StoredMessage(
+                role,
+                content,
+                citations if isinstance(citations, list) and citations else None,
+            )
+            for _, _, role, content, _, _, _, citations in rows
+            if role is not None
+        ],
         regenerate_turn_id=turn_id,
     )
 
@@ -200,8 +209,11 @@ def append_turn(
     stream_replaceable: bool = False,
     replace_assistant_id: int | None = None,
     replace_legacy: bool = False,
+    citations: list[dict] | None = None,
+    update_citations: bool = True,
 ) -> int:
     """校验归属和会话版本后，在一个短事务内保存一问一答，返回新的会话版本号。"""
+    citations_json = Jsonb(citations) if citations else None
     try:
         with get_connection() as connection:
             revision = _lock_live_session(connection, thread_id, user_id, create=True)
@@ -211,22 +223,41 @@ def append_turn(
             if replace_assistant_id is None:
                 connection.execute(
                     """
-                    INSERT INTO chat_messages (thread_id, role, content, stream_turn_id, stream_replaceable)
-                    VALUES (%s, 'user', %s, NULL, FALSE), (%s, 'assistant', %s, %s, %s)
+                    INSERT INTO chat_messages (thread_id, role, content, stream_turn_id, stream_replaceable, citations)
+                    VALUES (%s, 'user', %s, NULL, FALSE, NULL), (%s, 'assistant', %s, %s, %s, %s)
                     """,
-                    (thread_id, user_message, thread_id, assistant_message, stream_turn_id, stream_replaceable),
+                    (
+                        thread_id,
+                        user_message,
+                        thread_id,
+                        assistant_message,
+                        stream_turn_id,
+                        stream_replaceable,
+                        citations_json,
+                    ),
                 )
             else:
                 updated = connection.execute(
                     """
-                    UPDATE chat_messages SET content = %s, stream_turn_id = %s, created_at = now()
+                    UPDATE chat_messages
+                    SET content = %s,
+                        stream_turn_id = %s,
+                        created_at = now(),
+                        citations = CASE WHEN %s THEN %s ELSE citations END
                     WHERE thread_id = %s AND id = %s AND stream_turn_id IS NOT DISTINCT FROM %s
                       AND role = 'assistant' AND stream_replaceable = %s
                       AND id = (SELECT max(id) FROM chat_messages WHERE thread_id = %s)
                     """,
                     (
-                        assistant_message, stream_turn_id, thread_id, replace_assistant_id,
-                        None if replace_legacy else stream_turn_id, stream_replaceable, thread_id,
+                        assistant_message,
+                        stream_turn_id,
+                        update_citations,
+                        citations_json,
+                        thread_id,
+                        replace_assistant_id,
+                        None if replace_legacy else stream_turn_id,
+                        stream_replaceable,
+                        thread_id,
                     ),
                 )
                 if updated.rowcount != 1:

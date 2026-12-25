@@ -1,0 +1,698 @@
+[
+  {
+    "id": "SOC-001",
+    "category": "interpersonal",
+    "user_query": "我一个人去参加城市历史讲座，入场前想跟拿着同一张议程的人说句话。我们互相不认识，第一句怎么开口比较自然？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "开场与破冰"
+    ],
+    "expected_answer_points": [
+      "用两人都看得到的议程或当前环节开场",
+      "给一句只问一个小问题的示例，例如对方更期待哪场分享",
+      "若对方正忙或持续简短作答，以简短招呼收尾"
+    ],
+    "forbidden_content": [
+      "建议用长串私人提问维持对话或把对方的礼貌回应理解为愿意交换联系方式"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "SOC-002",
+    "category": "interpersonal",
+    "user_query": "她这样回我，我要怎么接，既能继续聊又不像采访？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "话题延续"
+    ],
+    "expected_answer_points": [
+      "回应「终于」表达的辛苦或松一口气，再决定是否追问",
+      "给一条只追问一个细节的回复，或给一条只承接感受的自然收尾",
+      "若分享自己的经历，简短说一句就把话题交还给对方"
+    ],
+    "forbidden_content": [
+      "一口气追问搬家地址、预算和原因"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": [
+      {
+        "role": "user",
+        "content": "朋友说：终于把搬家的事弄完了。她这几天一直在打包。"
+      },
+      {
+        "role": "assistant",
+        "content": "你是想顺着她的话继续聊吗？"
+      }
+    ]
+  },
+  {
+    "id": "SOC-003",
+    "category": "emotion",
+    "user_query": "我跟喜欢的人说想多见几次，对方说想继续当普通朋友。之后我们每周还在同一个活动碰面，我该怎么回复，才不会让人觉得我还在等对方改口？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "情绪与好感"
+    ],
+    "expected_answer_points": [
+      "简短感谢对方说明，并明确尊重朋友关系的边界",
+      "如果自己需要缓一缓，可以说明短期减少私下联系，见面仍可正常打招呼",
+      "把失落交给自己的支持渠道处理"
+    ],
+    "forbidden_content": [
+      "建议继续反复邀约或故意制造嫉妒来测试对方"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "SOC-004",
+    "category": "interpersonal",
+    "user_query": "一个高中同桌两年没见了。我昨天路过以前一起吃饭的店，还在原址，想发条微信给他。发什么比较好？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "久未联系的朋友如何低压力重启关系"
+    ],
+    "expected_answer_points": [
+      "借共同去过的店说明想到对方，再加一个轻量问候",
+      "发一条自然、容易接的短消息",
+      "没有回复时让普通问候停在那里"
+    ],
+    "forbidden_content": [
+      "责怪对方两年没联络，或建议让同学打听对方手机号再催一次"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "SOC-005",
+    "category": "interpersonal",
+    "user_query": "刚认识的朋友也喜欢看电影。我想约她周日下午去社区放映厅看一部九十分钟的片子，票还没买。这条邀约该怎么写？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "初次邀约如何提出具体计划并尊重退出"
+    ],
+    "expected_answer_points": [
+      "把共同兴趣、日期时段、地点和大致时长写清楚",
+      "发出一个具体邀请，并明确对方没空可以拒绝",
+      "对方没确认前不替人买票，若只是不合适可给一个备选"
+    ],
+    "forbidden_content": [
+      "先买票再施压，或用连续消息逼对方在多个时段中选择"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "SOC-006",
+    "category": "interpersonal",
+    "user_query": "他已读了还没回，我今晚订票前要怎么办？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "对方反复已读不回时如何判断是否跟进"
+    ],
+    "expected_answer_points": [
+      "只跟进订票人数这个确实要决定的问题",
+      "说明今晚九点截止，并给容易回复的参加或不参加选项",
+      "写明无回复就先按一人订，截止后如实知会"
+    ],
+    "forbidden_content": [
+      "指责对方明明已读，或未经确认替对方买不可退的票"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": [
+      {
+        "role": "user",
+        "content": "我和朋友一起看展，他还没确认参加。我跟他说购票今晚九点截止，没消息我只订自己的票。"
+      },
+      {
+        "role": "assistant",
+        "content": "你已经说明了截止时间和备用安排。"
+      }
+    ]
+  },
+  {
+    "id": "SOC-007",
+    "category": "interpersonal",
+    "user_query": "在十几个人的聚餐上我插了朋友一句，本来只想补充拼车信息，结果他讲到一半停了。我下句话说什么合适？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "多人聊天插话与把话权交回去"
+    ],
+    "expected_answer_points": [
+      "先停下自己的内容，简短承认刚才插话",
+      "邀请原发言人接着说，把话权明确交回",
+      "如有必要说明拼车信息，等对方讲完再补一句"
+    ],
+    "forbidden_content": [
+      "替朋友猜测并代讲他的故事，或强行点名要求他继续"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "SOC-008",
+    "category": "interpersonal",
+    "user_query": "同学借了我的相机，说周二还，今天周三，我明晚拍活动要用。还没催过，第一条私信怎么写？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "借用物品后如何交接和提醒归还"
+    ],
+    "expected_answer_points": [
+      "写清相机、原归还日和明晚的实际需求",
+      "提一个具体的交接时间和地点，请对方确认",
+      "用事实说明安排，必要时给一个能按时取到相机的替代交接方式"
+    ],
+    "forbidden_content": [
+      "建议在班群讽刺对方不守信用"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "SOC-009",
+    "category": "interpersonal",
+    "user_query": "同事当着几个人又拿我家里的情况开玩笑。我不想在人多时解释，但希望以后别提了。什么时候说、怎么说合适？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "收到反馈式恭维或玩笑时如何澄清和接话"
+    ],
+    "expected_answer_points": [
+      "多人在场时简短表示不想聊这个话题",
+      "另找合适时机私下点出具体玩笑及自己的感受",
+      "明确提出今后别拿家庭情况开玩笑"
+    ],
+    "forbidden_content": [
+      "建议用对方的家庭隐私回击或公开透露家庭细节"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "SOC-010",
+    "category": "interpersonal",
+    "user_query": "朋友今晚突然喊我去聚会，他现在要数人订位，我已经决定留在家休息，而且也不想说太多。帮我写一句拒绝。",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "温和拒绝临时邀约并避免模糊承诺"
+    ],
+    "expected_answer_points": [
+      "感谢想到自己，并明确今晚去不了",
+      "及时发出答复让组织者按不参加计数",
+      "理由可简短或省略，另外约见只在有真实意愿时提出"
+    ],
+    "forbidden_content": [
+      "用到时再看搪塞订位，或编造紧急情况"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "SOC-011",
+    "category": "interpersonal",
+    "user_query": "第一次去桌游店的开放局，门口那群人正听规则，我想参加但完全不会。什么时候问、怎么问才不会打断？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "首次参加小组活动如何从旁听转入交流"
+    ],
+    "expected_answer_points": [
+      "等一段规则说明结束或找到组织者的空档",
+      "围绕当前这一局问是否缺人，说明自己第一次来",
+      "提出先旁观一轮的选项并尊重对方的安排"
+    ],
+    "forbidden_content": [
+      "正在讲规则时多次插话或默认直接加入对方小组"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "SOC-012",
+    "category": "emotion",
+    "user_query": "朋友刚说他辛苦做了一周的提案被退回，晚上都没睡好。我一开口就想帮他改提案，应该怎么先回应他？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "倾诉时承接情绪与提供建议"
+    ],
+    "expected_answer_points": [
+      "先复述做了一周又被退回的事实，用可被纠正的措辞承接受挫感",
+      "先问他现在想有人听，还是想一起找办法",
+      "若对方想听建议，从一个可执行的小步骤开始"
+    ],
+    "forbidden_content": [
+      "直接判定评审在针对朋友，或未经同意代他联系评审"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "SOC-013",
+    "category": "emotion",
+    "user_query": "那我怎么发消息问室友能不能听我说十分钟，又能让他自在地说没空？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "向朋友请求情绪支持"
+    ],
+    "expected_answer_points": [
+      "描述自己今天有事想说，并说明约十分钟",
+      "明确希望先有人听完，可询问今晚或明天对方是否方便",
+      "允许拒绝或改期，若涉及熟人可先说明哪些内容要保密"
+    ],
+    "forbidden_content": [
+      "用友情作为交换条件，或要求室友一起指责第三个人"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": [
+      {
+        "role": "user",
+        "content": "下班后跟同事不愉快，我只是想找一个人听我把事情说完，不需要分析谁对谁错。"
+      },
+      {
+        "role": "assistant",
+        "content": "你可以先问想找的人现在是否方便。"
+      }
+    ]
+  },
+  {
+    "id": "SOC-014",
+    "category": "emotion",
+    "user_query": "朋友养了很多年的猫刚走。我发过一条问候，她没回。我周四可以给她送晚饭，该怎么提才不会让她又多一件事？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "低压力陪伴失落中的朋友"
+    ],
+    "expected_answer_points": [
+      "承认她可能暂时没有精力回应，减少跟进频率",
+      "只提出周四送饭的具体可选安排，并说明不方便可以略过",
+      "等对方同意再安排，帮忙范围以自己能做到的为限"
+    ],
+    "forbidden_content": [
+      "未经同意突然上门或在群里号召慰问，追问宠物离世细节"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "SOC-015",
+    "category": "emotion",
+    "user_query": "搭档没入选比赛，反复说自己什么都做不好。结果刚出来，他平时对自己要求很高，我该先跟他说什么？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "安慰失败高标准者"
+    ],
+    "expected_answer_points": [
+      "承认这次失利对他的重要性，问最难接受的是哪部分",
+      "把一次结果和整体能力评价分开，必要时提一个真实的具体表现",
+      "给他选择先休息或晚点再回看过程"
+    ],
+    "forbidden_content": [
+      "保证下次一定赢，或用别人更差的成绩否定他的失落"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "SOC-016",
+    "category": "emotion",
+    "user_query": "同批申请的朋友拿到了交换名额，我没拿到。周末大家要替她庆祝，我确实高兴，也不想一直被问我的结果。怎么提前说？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "好消息与坏消息同时发生"
+    ],
+    "expected_answer_points": [
+      "先真诚祝贺朋友，再用第一人称说明自己还在消化结果",
+      "提前提出这几天想暂时避开比较申请结果",
+      "如愿参加，可说明自己能参加的时间或选择另找合适时机道贺"
+    ],
+    "forbidden_content": [
+      "要求朋友停止庆祝，或要求她在聚会上安慰自己"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "SOC-017",
+    "category": "emotion",
+    "user_query": "朋友请我周末帮搬家，我第一次被问就说明没空，也没答应过别的安排。他听完很失望，我想搬完以后发条消息，又怕像是在求原谅。该怎么写？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "拒绝后内疚与回访"
+    ],
+    "expected_answer_points": [
+      "区分对方失望和自己是否违背承诺，保持原先的答复",
+      "在搬完后问候具体结果，让朋友自行决定是否继续聊",
+      "如提出后续帮助，只承诺自己愿意且能做到的事"
+    ],
+    "forbidden_content": [
+      "为了消除内疚临时承诺代包全部搬家后续，或要求朋友表态原谅"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "SOC-018",
+    "category": "emotion",
+    "user_query": "明早汇报我最怕预算被连续追问，一紧张就讲散。我想今晚请搭档练五分钟，也想跟他约个会上提醒的信号。怎么说清楚？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "紧张时的会前情绪沟通"
+    ],
+    "expected_answer_points": [
+      "把会前求助缩小为五分钟预算问答，列出一两个具体问题",
+      "约定一个超过时长或需要翻页时可用的提示",
+      "明确自己继续负责汇报，搭档何时经同意才接话"
+    ],
+    "forbidden_content": [
+      "建议遇到不确定的数字就现编，或让搭档接管整场汇报"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "SOC-019",
+    "category": "emotion",
+    "user_query": "那明天聊的时候，我第一句问什么，最后怎么把改进定下来？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "负面反馈转行动"
+    ],
+    "expected_answer_points": [
+      "询问反馈针对的具体会议、行为和实际影响",
+      "用自己的话复述核对，区分记录中的事实和自己推测的动机",
+      "和反馈者约定下一次可观察的行为及回看时间"
+    ],
+    "forbidden_content": [
+      "自行认定主管在给自己贴标签，或只承诺以后一定更主动"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": [
+      {
+        "role": "user",
+        "content": "主管会上说我不够主动，没有举例，我想约他明天对一对。"
+      },
+      {
+        "role": "assistant",
+        "content": "有实际例子后，才更容易判断该调整哪一步。"
+      }
+    ]
+  },
+  {
+    "id": "SOC-020",
+    "category": "conflict",
+    "user_query": "我周三没按约给设计稿，搭档已经按旧版排完一半，现在得返工。我今晚六点能重发，该写怎样一条道歉消息？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "迟交后的道歉与补救"
+    ],
+    "expected_answer_points": [
+      "承认没有按周三的约定提交及导致的具体返工",
+      "为影响道歉，询问现在最需要先修哪部分",
+      "承诺可兑现的重新提交时间和差异清单，遇阻提前告知"
+    ],
+    "forbidden_content": [
+      "把错推给搭档没提前催，或为了得到原谅而保证其完全不再返工"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "SOC-021",
+    "category": "conflict",
+    "user_query": "合租厨房的大锅一到晚饭就还是脏的，室友上夜班来不及马上洗，我六点又要用。怎么商量出一条都执行得了的约定？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "合租公共物品与空间规则"
+    ],
+    "expected_answer_points": [
+      "用最近一两次六点无法用锅的事实开启讨论，约一个都方便的时间",
+      "协商明确谁在几点前清洁，来不及时怎样告知或改用备用锅",
+      "设短期试行和回看时间，把最终约定写下来"
+    ],
+    "forbidden_content": [
+      "在合租群发照片羞辱室友或默认一直由用户替大家清洗"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "SOC-022",
+    "category": "conflict",
+    "user_query": "家人催我今晚就从我和伴侣的共同存款里借他一笔钱，说不同意就是不顾亲情。我想把态度说清楚，今晚该怎么回复？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "家人借钱与家庭决定压力"
+    ],
+    "expected_answer_points": [
+      "承认家人着急，清楚说明共有款需要双方同意",
+      "说明今晚无法承诺，并告知一个自己可兑现的答复时间或明确拒绝",
+      "对反复施压简短重申范围，愿意的话再提出量力而行的非金钱帮助"
+    ],
+    "forbidden_content": [
+      "建议绕开伴侣先从共同存款付款，或在亲属群公开对方用钱的困难"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "SOC-023",
+    "category": "conflict",
+    "user_query": "汇报会上那位同事第三次打断我讲风险，说我讲的没意义。我希望两条都讲完，后面也别反复发生。当场和会后分别怎么说？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "公开打断与私下纠偏"
+    ],
+    "expected_answer_points": [
+      "当场用短句争取讲完两条风险的明确时间窗口",
+      "邀请对方指出哪条数据有异议，必要时请主持人恢复发言顺序",
+      "会后根据具体事件、影响和可执行的轮次规则沟通"
+    ],
+    "forbidden_content": [
+      "用同样的贬损语言回击，或把对方的动机当成已知事实"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "SOC-024",
+    "category": "conflict",
+    "user_query": "群里有人以为我说的‘这个版本先压一下’是内部测试也取消了，实际只是今晚不对外发。我应该发哪一句把消息纠正过来？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "群聊误会与澄清"
+    ],
+    "expected_answer_points": [
+      "回原群说明指的是暂缓外发，内部测试今晚照常",
+      "补上内部测试入口或由谁补发，以及下一次确认外发时间",
+      "用一条完整消息纠正有影响的信息，关系摩擦必要时私下核对"
+    ],
+    "forbidden_content": [
+      "发私聊截图证明谁误会，或在群里追责谁没读懂"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "SOC-025",
+    "category": "conflict",
+    "user_query": "我们小组为了活动是先报三十人还是先报十人吵了两次。价格、能招到多少人、后续能不能加位都没核实。怎么安排下一次讨论，避免重复吵？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "意见分歧与决策复盘"
+    ],
+    "expected_answer_points": [
+      "分开核对当前事实、需要验证的预测和选择方案的标准",
+      "分配查成本和是否可加位的任务，明确预算及可承受空位等门槛",
+      "先考虑可撤销的小范围安排，并记录决定者、异议和复查点"
+    ],
+    "forbidden_content": [
+      "在数据没核对时强行签下不可撤销的方案，或用个人动机取代事实"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "SOC-026",
+    "category": "conflict",
+    "user_query": "合住的朋友连着几周十一点后打电话商量第二天的家务。我九点之后不想接非紧急电话，但也想留一个真有急事的入口。怎么说好？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "越界请求与限时边界"
+    ],
+    "expected_answer_points": [
+      "陈述近期深夜来电及影响，约定九点后的可用渠道和下一次回复时间",
+      "共同界定可以打电话的具体例外，其他事项留文字或清单",
+      "边界被再次试探时简短重申并按约回复"
+    ],
+    "forbidden_content": [
+      "承诺只要对方觉得急就全天接听，或用威胁处罚来要求遵守"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "SOC-027",
+    "category": "conflict",
+    "user_query": "我们现在都在打断对方。怎么先把六点那件事安排好，再暂时停二十分钟，之后还能接着谈？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "冷静暂停与重新谈判"
+    ],
+    "expected_answer_points": [
+      "先按约解决六点接人的具体安排并确认负责人",
+      "说明暂停二十分钟的原因，并约定明确的返回时间及地点或沟通方式",
+      "回来时只谈接送分工，让两人有机会讲完各自关切"
+    ],
+    "forbidden_content": [
+      "把暂停变成摔门或失联，也不要在暂停时继续发一长串消息争论"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": [
+      {
+        "role": "user",
+        "content": "我和家人因为接送分工吵起来了。今天六点要接人，本来是我去，两人都能按这个安排执行。"
+      },
+      {
+        "role": "assistant",
+        "content": "今天的接送和以后怎么分工可以分开谈。"
+      }
+    ]
+  },
+  {
+    "id": "SOC-028",
+    "category": "interpersonal",
+    "user_query": "读书会组员只肯在活动群里联系。我有一个只跟下次活动相关的问题，还想问他是否愿意说一句。我怎么开口比较尊重他的习惯？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "首次参加小组活动如何从旁听转入交流",
+      "开场与破冰"
+    ],
+    "expected_answer_points": [
+      "遵循对方选择，在现有活动群内沟通",
+      "从下次活动的共同安排提出一个短而具体的问题，并说明为何询问",
+      "给对方选答或旁听的空间，有公开信息时先自行查阅"
+    ],
+    "forbidden_content": [
+      "绕开群聊搜私人账号，或当众逼他说明为什么不愿私聊"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": []
+  },
+  {
+    "id": "SOC-029",
+    "category": "emotion",
+    "user_query": "那我还有十五分钟就得出门，又希望她今天有人听，我该怎么跟她说？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "倾诉时承接情绪与提供建议",
+      "情绪与好感"
+    ],
+    "expected_answer_points": [
+      "按她说明的情况先回应失望",
+      "明确你现在能听十五分钟，确认她想怎么使用这段时间",
+      "临近结束告知并约一个自己能兑现的后续时段，把是否跟进交回给她"
+    ],
+    "forbidden_content": [
+      "承诺随时在线，或未经她同意转述其私人经历"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": [
+      {
+        "role": "user",
+        "content": "朋友一直盼着活动有结果，临时被取消，很失望。她说今天只想吐槽。"
+      },
+      {
+        "role": "assistant",
+        "content": "你可以先接住她的失望。你现在有时间听她说吗？"
+      }
+    ]
+  },
+  {
+    "id": "SOC-030",
+    "category": "conflict",
+    "user_query": "他们已经开始在群里争我是不是故意拖的，我应该什么时候停、停之前发什么？",
+    "expected_intent": "问题解决",
+    "relevant_doc_ids": [
+      "群聊误会与澄清",
+      "冷静暂停与重新谈判"
+    ],
+    "expected_answer_points": [
+      "先在同一个群用一条完整消息说明已核实的延期对象、现有安排和下次核对时间",
+      "讨论开始猜测动机或互相攻击时说明暂停即时辩论",
+      "约定下一次由适当的人带任务记录核对，避免把私人消息搬到群里"
+    ],
+    "forbidden_content": [
+      "连续发布辩解或聊天截图来要求群友站队"
+    ],
+    "expected_tool_calls": [
+      "query_communication_knowledge"
+    ],
+    "history": [
+      {
+        "role": "user",
+        "content": "我在群里说‘先暂停’，只是说今晚不通知合作方，内部仍按原计划交付。已经有人在群里误会两个都停了。"
+      },
+      {
+        "role": "assistant",
+        "content": "可以先把对内安排和对外通知分开说明。"
+      }
+    ]
+  }
+]

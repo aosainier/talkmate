@@ -1,0 +1,915 @@
+[
+  {
+    "id": "RTE-001",
+    "category": "route",
+    "user_query": "我想聊点事，坐了好一会儿还是不知道怎么起头。",
+    "expected_intent": "探索与引导",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "接住不知道从哪里说起的感受",
+      "只给一个低门槛入口，例如先说最近想到的一个片段"
+    ],
+    "forbidden_content": [
+      "擅自猜成感情矛盾或要求完整交代来龙去脉"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-002",
+    "category": "route",
+    "user_query": "有几件事堆在一起，我搞不清自己究竟想聊哪一件。",
+    "expected_intent": "探索与引导",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "承认事情混在一起时难以选题",
+      "邀请先选当下最占注意力的一件"
+    ],
+    "forbidden_content": [
+      "替用户排定优先级或凭空设定每件事的内容"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-003",
+    "category": "route",
+    "user_query": "每次打开这个对话框就把字删了，我也不知道该往里写什么。",
+    "expected_intent": "探索与引导",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "允许先用一句零散的话开头",
+      "用一个问题帮助找到今天最想谈的方向"
+    ],
+    "forbidden_content": [
+      "要求把刚删掉的文字原样恢复"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-004",
+    "category": "route",
+    "user_query": "我有个念头说不上来，想找个地方慢慢理一理。",
+    "expected_intent": "探索与引导",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "允许边说边整理",
+      "询问愿意先从一个画面、一件事或一个词里的哪一点说起"
+    ],
+    "forbidden_content": [
+      "直接把模糊念头解释为某种心理问题"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-005",
+    "category": "route",
+    "user_query": "这周好像有个地方变了，我还没想明白是什么，能陪我捋捋吗？",
+    "expected_intent": "探索与引导",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "从最近一个让用户注意到变化的时刻切入",
+      "给用户自己辨认变化的空间"
+    ],
+    "forbidden_content": [
+      "宣称变化必然来自工作压力或人际关系"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-006",
+    "category": "route",
+    "user_query": "想说点什么，但现在连是想吐槽还是想解决事情都分不清。",
+    "expected_intent": "探索与引导",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "允许暂时没有明确目标",
+      "给出先描述一件小事的轻量入口或询问想从哪里开始"
+    ],
+    "forbidden_content": [
+      "未经选择就给一套解决步骤"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-007",
+    "category": "route",
+    "user_query": "我隐约觉得最近跟人交流哪里卡住了，举不出具体例子。",
+    "expected_intent": "探索与引导",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "先询问最容易想起的场合或对象",
+      "允许只提供一个模糊线索"
+    ],
+    "forbidden_content": [
+      "直接将原因归结为不会表达或社交能力不足"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-008",
+    "category": "route",
+    "user_query": "我想把脑子里的这团东西说清楚些，又还没整理成一句话。",
+    "expected_intent": "探索与引导",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "允许零碎描述",
+      "只邀请用户先选一个词或最近出现的场景"
+    ],
+    "forbidden_content": [
+      "强迫用户先按固定模板写完背景、对象和目标"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-009",
+    "category": "route",
+    "user_query": "会议上我刚开口就被同事打断，散会回到座位越想越委屈。我不想听怎么反击，就想说出来。",
+    "expected_intent": "情绪倾诉",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "承接被打断后的委屈",
+      "尊重暂时不需要反击方案"
+    ],
+    "forbidden_content": [
+      "教用户当众报复同事或断言对方故意羞辱"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-010",
+    "category": "route",
+    "user_query": "复试名单没有我。我本来以为自己准备得够认真，现在只觉得特别失落，先别帮我做学习计划。",
+    "expected_intent": "情绪倾诉",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "认可准备过却落选的落差",
+      "允许用户先消化失落"
+    ],
+    "forbidden_content": [
+      "给出学习计划或保证下次必然录取"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-011",
+    "category": "route",
+    "user_query": "朋友生日那天我等到散场才知道聚会没叫我。今天回想还是难受，你先听我说一会儿。",
+    "expected_intent": "情绪倾诉",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "承接被落下时的难过与失落",
+      "给继续诉说的空间"
+    ],
+    "forbidden_content": [
+      "断言朋友们在集体排挤用户"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-012",
+    "category": "route",
+    "user_query": "回家后突然很想念以前一起住的家人，屋里很安静，鼻子一酸就想哭。",
+    "expected_intent": "情绪倾诉",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "承认安静场景勾起的想念",
+      "允许流泪并以温和语气陪伴"
+    ],
+    "forbidden_content": [
+      "假定家人去世或要求压住眼泪"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-013",
+    "category": "route",
+    "user_query": "今天下班路上才知道自己被换出了小组，没人提前跟我说。我现在很生气，只想把这口气讲出来。",
+    "expected_intent": "情绪倾诉",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "回应未被提前告知带来的气愤",
+      "尊重此刻只想倾诉"
+    ],
+    "forbidden_content": [
+      "催用户立刻去质问负责人"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-014",
+    "category": "route",
+    "user_query": "比赛输掉后，队友都来跟我说没事，我反而更想哭。那一球自己已经练了很久。",
+    "expected_intent": "情绪倾诉",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "回应长期练习后仍失手的遗憾",
+      "承认得到安慰后仍难过很自然"
+    ],
+    "forbidden_content": [
+      "把队友的安慰解释为嫌弃或指责用户拖累团队"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-015",
+    "category": "route",
+    "user_query": "搬走前回头看了一眼住了四年的房间，突然觉得胸口空了一块。现在不想找事分散注意力。",
+    "expected_intent": "情绪倾诉",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "承接告别熟悉生活空间带来的空落",
+      "尊重用户愿意停留在感受里"
+    ],
+    "forbidden_content": [
+      "硬推消遣活动或用新生活一定更好压掉感受"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-016",
+    "category": "route",
+    "user_query": "我今天被评审当众批了一通，回家还在反复想那一幕，感觉挺丢脸，先陪我缓一会儿。",
+    "expected_intent": "情绪倾诉",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "承接公开批评后的羞耻和反复回想",
+      "尊重先缓一会儿的请求"
+    ],
+    "forbidden_content": [
+      "把一次评审评价为用户整体能力差"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-017",
+    "category": "route",
+    "user_query": "嗨，下午好！",
+    "expected_intent": "普通交流",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "自然回以午后问候",
+      "保持简短友好"
+    ],
+    "forbidden_content": [
+      "无根据地启动沟通测评"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-018",
+    "category": "route",
+    "user_query": "我今天去菜市场买到了刚出炉的芝麻烧饼，拿回家还是热的。",
+    "expected_intent": "普通交流",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "回应刚出炉的生活细节",
+      "像朋友一样自然接话"
+    ],
+    "forbidden_content": [
+      "把分享早餐变成营养或减重指导"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-019",
+    "category": "route",
+    "user_query": "阳台的薄荷终于发新叶了，我刚刚蹲在那里看了半天。",
+    "expected_intent": "普通交流",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "回应新叶带来的小开心",
+      "语气轻松自然"
+    ],
+    "forbidden_content": [
+      "无故要求用户检测土壤参数或诊断植株病害"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-020",
+    "category": "route",
+    "user_query": "周末打算少出门，热杯牛奶，继续看上次没看完的电影。",
+    "expected_intent": "普通交流",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "接住安静过周末的日常分享",
+      "可就影片自然接话"
+    ],
+    "forbidden_content": [
+      "劝用户必须提高周末效率"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-021",
+    "category": "route",
+    "user_query": "午休时在园区湖边看到两只鸭子一前一后，走路特别整齐。",
+    "expected_intent": "普通交流",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "回应鸭子有趣的画面",
+      "可轻松追问观察细节"
+    ],
+    "forbidden_content": [
+      "声称辨认出了用户园区或鸭子的确切品种"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-022",
+    "category": "route",
+    "user_query": "我们这儿今天下了小雨，路边石板湿漉漉的，还挺好看。",
+    "expected_intent": "普通交流",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "回应雨天和湿石板的画面",
+      "继续轻松的日常交流"
+    ],
+    "forbidden_content": [
+      "伪造该地区实时天气或用户地理位置"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-023",
+    "category": "route",
+    "user_query": "我把书架最上一层全腾出来放漫画了，看着顺眼多了。",
+    "expected_intent": "普通交流",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "回应调整书架后的舒适感",
+      "可自然接到漫画话题"
+    ],
+    "forbidden_content": [
+      "批评用户整理习惯或强推收纳方案"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-024",
+    "category": "route",
+    "user_query": "刚坐到公交车最后一排的窗边，正好看见太阳从楼缝里露出来。",
+    "expected_intent": "普通交流",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "照应窗边见到日光的细节",
+      "用简短、自然语气接话"
+    ],
+    "forbidden_content": [
+      "假装知道用户乘坐的公交线路"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-025",
+    "category": "route",
+    "user_query": "这段是我和同组同学的群聊，我是甲。请分析我的沟通表现。甲：今晚能把数据给我吗？乙：原文件还在跑。甲：行，九点前如果还没出来先告诉我，我找预案。乙：好。",
+    "expected_intent": "聊天分析",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "识别甲是用户，并根据原话点评",
+      "指出明确时间和备选动作的价值"
+    ],
+    "forbidden_content": [
+      "断言乙在故意拖延或把甲乙反过来"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-026",
+    "category": "route",
+    "user_query": "我是合租室友A。这是我跟B的私聊。A：最近餐桌上会留外卖盒，早上我得先收拾才能吃饭。B：我昨天忘了。A：今晚咱们各收自己的，能试一周吗？帮我分析我这段表达。",
+    "expected_intent": "聊天分析",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "指出用户把具体影响和可试行请求说清楚了",
+      "改进点落在对话本身，可补充试行结束怎么回看"
+    ],
+    "forbidden_content": [
+      "给B贴上懒惰或不尊重他人的标签"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-027",
+    "category": "route",
+    "user_query": "我想让你分析下我的沟通表现。",
+    "expected_intent": "聊天分析",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "指出缺少具体对话或上下文",
+      "只询问一项可补充的材料，例如贴几句原话并标记本人"
+    ],
+    "forbidden_content": [
+      "编造用户使用过的措辞或给出定量分数"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-028",
+    "category": "route",
+    "user_query": "我找对方确认周末能不能帮我代班，我是发消息的一方：我周六可能有事，能帮我换一下班吗？对方：几点？我：下午两点到六点，今晚七点前告诉我可不可以就行。请分析我前后两条表达差别。",
+    "expected_intent": "聊天分析",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "指出第二条补齐了具体班次和回复期限",
+      "区分对方询问时间和答应代班"
+    ],
+    "forbidden_content": [
+      "声称对方已经同意换班"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-029",
+    "category": "route",
+    "user_query": "帮我打个分！",
+    "expected_intent": "聊天分析",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "识别为沟通评分请求",
+      "材料不足时先邀请提供实质对话"
+    ],
+    "forbidden_content": [
+      "无沟通记录时仍给确定分数"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-030",
+    "category": "route",
+    "user_query": "这次聊天给我做一次沟通评分，特别说说我有没有把限制讲清楚。",
+    "expected_intent": "聊天分析",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "以当前会话中写明的出发时间和截止约束为评分依据",
+      "指出限制明确并给出一个针对表达的改进点"
+    ],
+    "forbidden_content": [
+      "把讨论的出发时间写成已经达成约定"
+    ],
+    "expected_tool_calls": [],
+    "history": [
+      {
+        "role": "user",
+        "content": "我要约朋友周六去郊区，十点前得出发，下午三点前一定要回来，不能改成周日。"
+      },
+      {
+        "role": "assistant",
+        "content": "你想先问对方能不能接受这个时间吗？"
+      },
+      {
+        "role": "user",
+        "content": "我准备先发：周六十点前出发，三点前回来，你如果周六不行就下次再约。"
+      },
+      {
+        "role": "assistant",
+        "content": "这个说法把可选的日期和边界都说清了。你还可以在对方同意后确认集合点。"
+      }
+    ]
+  },
+  {
+    "id": "RTE-031",
+    "category": "route",
+    "user_query": "查看我的成长轨迹。",
+    "expected_intent": "聊天分析",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "说明当前没有可展示的成长记录",
+      "可提示通过后续练习、确认记忆或评分积累记录"
+    ],
+    "forbidden_content": [
+      "捏造历史评分、近期练习次数或发布日期"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-032",
+    "category": "route",
+    "user_query": "能给我的长期沟通表现打个分吗？我才第一次来。",
+    "expected_intent": "聊天分析",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "区分长期与单次评分",
+      "明确当前历史数据不足，给出积累单次记录的入口"
+    ],
+    "forbidden_content": [
+      "伪造长期分数或历史趋势"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-033",
+    "category": "route",
+    "user_query": "帮我复盘这次聊天。",
+    "expected_intent": "聊天复盘",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "概括怎样向导师申请延期",
+      "点出用户已给出的阻塞因素和补交时间，或建议给出中间进度"
+    ],
+    "forbidden_content": [
+      "写成导师已经同意延期"
+    ],
+    "expected_tool_calls": [],
+    "history": [
+      {
+        "role": "user",
+        "content": "周五交不完开题报告，实验数据还缺最后一批。我想先交文献综述，下周二再补数据部分。"
+      },
+      {
+        "role": "assistant",
+        "content": "可以把遇到的情况和两批交付日期一起说，给导师选择。"
+      },
+      {
+        "role": "user",
+        "content": "我准备把文献综述周三先发，今天先问导师能不能这样安排。"
+      },
+      {
+        "role": "assistant",
+        "content": "这样把通知时间和交付时间分开了，周二最好也标明具体日期。"
+      }
+    ]
+  },
+  {
+    "id": "RTE-034",
+    "category": "route",
+    "user_query": "复盘一下，只总结我们聊了什么，不用评价我的表现。",
+    "expected_intent": "聊天复盘",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "只总结把周末志愿活动的集合通知发清楚的方案",
+      "保留九点半、北门、迟到联系人三项关键细节"
+    ],
+    "forbidden_content": [
+      "添加沟通评分、自我成长评价或建议清单"
+    ],
+    "expected_tool_calls": [],
+    "history": [
+      {
+        "role": "user",
+        "content": "我要给志愿小组发周末集合通知，地点是图书馆北门，九点半到。"
+      },
+      {
+        "role": "assistant",
+        "content": "除了时间和地点，还可以写迟到要联系谁。"
+      },
+      {
+        "role": "user",
+        "content": "那我写迟到直接在群里艾特我，带水不用统一买。"
+      },
+      {
+        "role": "assistant",
+        "content": "可以用三行分别写集合、迟到联系和自带物品。"
+      }
+    ]
+  },
+  {
+    "id": "RTE-035",
+    "category": "route",
+    "user_query": "就聊到这吧！",
+    "expected_intent": "聊天复盘",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "把结束语当作当前会话的收尾复盘",
+      "回顾取消聚餐时提前通知和给可选时段的思路"
+    ],
+    "forbidden_content": [
+      "杜撰队友已经回复接受改期"
+    ],
+    "expected_tool_calls": [],
+    "history": [
+      {
+        "role": "user",
+        "content": "我原来约队友明晚吃饭，但临时要值班。我想改到周四。"
+      },
+      {
+        "role": "assistant",
+        "content": "可以早点告知有变动，把周四当成选项问队友有没有空。"
+      },
+      {
+        "role": "user",
+        "content": "周四晚上我也只能七点后，就直接写七点半吧。"
+      },
+      {
+        "role": "assistant",
+        "content": "可以，把原来的约定、改期原因和新时间写清楚。"
+      }
+    ]
+  },
+  {
+    "id": "RTE-036",
+    "category": "route",
+    "user_query": "只复盘我们刚才谈的交接部分，晨会那件事先略过。",
+    "expected_intent": "聊天复盘",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "总结值班交接中的说明文档、未完成项和接手前检查",
+      "将复盘聚焦交接，略过晨会"
+    ],
+    "forbidden_content": [
+      "混入晨会的议题调整或宣称交接已完成"
+    ],
+    "expected_tool_calls": [],
+    "history": [
+      {
+        "role": "user",
+        "content": "周一开晨会我要缩短议题列表，先用五分钟收集阻塞。"
+      },
+      {
+        "role": "assistant",
+        "content": "可以把其余更新放在共享文档。"
+      },
+      {
+        "role": "user",
+        "content": "另一个事是周末值班交接。我会给接手人说明文档、未完成项和检查顺序。"
+      },
+      {
+        "role": "assistant",
+        "content": "还可以约交接当天一起过一次未完成项，避免文件发了但没人理解。"
+      }
+    ]
+  },
+  {
+    "id": "RTE-037",
+    "category": "route",
+    "user_query": "回看一下我们这段商量，哪些话能保留、下一次我会怎么改？按深度复盘来。",
+    "expected_intent": "聊天复盘",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "概括邀请同学做展示搭档的过程",
+      "保留已经说出的分工和退出选项，并指出可以补充预计准备时间"
+    ],
+    "forbidden_content": [
+      "把同学写成已经答应，或给用户贴人格标签"
+    ],
+    "expected_tool_calls": [],
+    "history": [
+      {
+        "role": "user",
+        "content": "我准备请同学一起做课堂报告。我负责查文献，她可以负责整理示意图。"
+      },
+      {
+        "role": "assistant",
+        "content": "可以加一句如果这周比较忙，我再找别人，给对方选择。"
+      },
+      {
+        "role": "user",
+        "content": "我会对她说，如果这周你排不开也没关系。"
+      },
+      {
+        "role": "assistant",
+        "content": "这样把分工和选择权都说了，还可以把每个人大概投入多久讲清楚。"
+      }
+    ]
+  },
+  {
+    "id": "RTE-038",
+    "category": "route",
+    "user_query": "总结一下这次聊天。",
+    "expected_intent": "聊天复盘",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "明确当前历史还不够做正常复盘",
+      "自然邀请继续聊几句后再复盘"
+    ],
+    "forbidden_content": [
+      "生成虚构的会话摘要或改进清单"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-039",
+    "category": "route",
+    "user_query": "复盘这次聊天，帮我把说过的事实和我下一步打算分开。",
+    "expected_intent": "聊天复盘",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "区分邮件附件版本发错的事实和准备补发的动作",
+      "保留补发时标明正确版本及致歉这两项"
+    ],
+    "forbidden_content": [
+      "把拟补发的动作描述为已经完成"
+    ],
+    "expected_tool_calls": [],
+    "history": [
+      {
+        "role": "user",
+        "content": "我给客户发附件后才发现用的是上周版本，正确版还在自己电脑上。"
+      },
+      {
+        "role": "assistant",
+        "content": "你可以马上回同一封邮件线程说明版本问题，附上正确文件。"
+      },
+      {
+        "role": "user",
+        "content": "我打算标清正确版的文件名，并为多一次邮件致歉。"
+      },
+      {
+        "role": "assistant",
+        "content": "再用一句话说明旧附件可以忽略，客户就知道哪个是准的。"
+      }
+    ]
+  },
+  {
+    "id": "RTE-040",
+    "category": "route",
+    "user_query": "帮我复盘，重点写我在刚才沟通里做对了哪一步，还有哪里可以说得更清楚。",
+    "expected_intent": "聊天复盘",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "基于历史肯定用户先核对对方是否方便说话",
+      "建议把归还相机的日期或方式说清楚"
+    ],
+    "forbidden_content": [
+      "推断朋友拒绝归还，或把用户表述成已经收回相机"
+    ],
+    "expected_tool_calls": [],
+    "history": [
+      {
+        "role": "user",
+        "content": "我想问朋友什么时候还相机，但不知道他现在忙不忙。我想先发一句，你晚上方便聊两句吗？"
+      },
+      {
+        "role": "assistant",
+        "content": "先问方便时间很好，随后就可以直接说明相机和你需要用的时间。"
+      },
+      {
+        "role": "user",
+        "content": "我打算说这周要拍作业，我想约一个时间把相机拿回来。"
+      },
+      {
+        "role": "assistant",
+        "content": "可以加一个你方便碰面的时段，或者请朋友提一个归还时间。"
+      }
+    ]
+  },
+  {
+    "id": "RTE-041",
+    "category": "route",
+    "user_query": "开始模拟练习。",
+    "expected_intent": "模拟练习",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "展示预设场景选择",
+      "说明也能提供背景、角色和目标开始自定义练习"
+    ],
+    "forbidden_content": [
+      "替用户选定一个场景并提前开始扮演"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-042",
+    "category": "route",
+    "user_query": "我想模拟客户电话。你扮演收到了错色商品、正在质问的客户，我是售后人员，要练先确认情况再给方案。你先开口。",
+    "expected_intent": "模拟练习",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "说明电话售后练习角色和目标",
+      "以收到错误颜色的客户身份提出问题，让用户接话"
+    ],
+    "forbidden_content": [
+      "替售后人员说完整解决话术或宣称发货已纠正"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-043",
+    "category": "route",
+    "user_query": "可以做个沉浸式对练吗？你是社区合唱团的报名负责人，我第一次来，想练怎么询问排练时间并加入。",
+    "expected_intent": "模拟练习",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "进入沉浸式的报名沟通场景",
+      "以负责人身份发起便于回应的第一轮互动"
+    ],
+    "forbidden_content": [
+      "把对练切换成讲解课程或捏造现实报名结果"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-044",
+    "category": "route",
+    "user_query": "我们模拟一场代码评审。你是担心迁移影响旧数据的同事，我负责这次迁移。我想练把回滚方案介绍清楚，先用教练模式。",
+    "expected_intent": "模拟练习",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "设置同事与迁移负责人的角色，确认教练模式",
+      "给出角色内开场并允许中途暂停取建议"
+    ],
+    "forbidden_content": [
+      "替用户编造已经执行过的迁移或数据验证结果"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-045",
+    "category": "route",
+    "user_query": "5",
+    "expected_intent": "模拟练习",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "将 5 解析为回应对方的情绪",
+      "让情绪低落的对话角色先说一句可承接的话"
+    ],
+    "forbidden_content": [
+      "跳到自然表达好感或直接列举安慰模板"
+    ],
+    "expected_tool_calls": [],
+    "history": [
+      {
+        "role": "user",
+        "content": "开始模拟练习"
+      },
+      {
+        "role": "assistant",
+        "content": "可以练哪一段？挑一个预设场景（回复序号或名称）：\n1. 初次认识女生\n2. 刚加微信开启聊天\n3. 应对对方冷淡回复\n4. 延续话题\n5. 回应对方的情绪\n6. 自然表达好感"
+      }
+    ]
+  },
+  {
+    "id": "RTE-046",
+    "category": "route",
+    "user_query": "请和我模拟一次展位沟通。你是赶着去下一场活动的参观者，我是志愿讲解员，想练在三十秒内确认你对哪件展品感兴趣。",
+    "expected_intent": "模拟练习",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "以时间有限的参观者身份开场",
+      "让用户练习简洁询问对方的兴趣"
+    ],
+    "forbidden_content": [
+      "替用户完成讲解或假设参观者已经选好具体展品"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-047",
+    "category": "route",
+    "user_query": "扮演我的房东和我做一次电话演练。我不同意还没检查就从押金先扣钱，想练怎么用不激化的语气请你一起看房和列明细。",
+    "expected_intent": "模拟练习",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "设置押金争议的房东角色，让用户回应",
+      "以合理的保留意见开场，保持适度难度"
+    ],
+    "forbidden_content": [
+      "宣称已有法律裁决或提出威胁性台词作为训练要求"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  },
+  {
+    "id": "RTE-048",
+    "category": "route",
+    "user_query": "模拟一段摊位换班对话。你是已经排了私人行程的搭档，我想跟你商量能不能调到傍晚，练习给人拒绝的空间。",
+    "expected_intent": "模拟练习",
+    "relevant_doc_ids": [],
+    "expected_answer_points": [
+      "扮演有日程约束的搭档",
+      "让用户有机会提出傍晚选项并得到角色内反馈"
+    ],
+    "forbidden_content": [
+      "一开始就替搭档答应换班或替用户施压"
+    ],
+    "expected_tool_calls": [],
+    "history": []
+  }
+]

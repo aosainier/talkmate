@@ -62,7 +62,11 @@ export function useChat(
   let messageKey = 0
 
   function createMessage(message: Message & { pending?: boolean; stopped?: boolean }): ChatMessage {
-    const item: ChatMessage = { ...message, key: ++messageKey }
+    const item: ChatMessage = {
+      ...message,
+      citations: message.citations?.length ? markRaw([...message.citations]) : undefined,
+      key: ++messageKey,
+    }
     // 解析结果只整份替换，渲染时无需深度响应式代理。
     if (item.role === 'user') item.links = markRaw(parseUserLinks(item.content))
     else item.blocks = markRaw(item.content ? parseBlocks(item.content) : [])
@@ -202,6 +206,7 @@ export function useChat(
       if (!result) throw new Error('回复中断，刷新会话可查看本轮是否已保存。')
       paint()
       assistant.pending = false
+      assistant.citations = result.citations?.length ? markRaw([...result.citations]) : undefined
       lastAttempt.value = result.can_regenerate ? { key: assistant.key, turnId, text, committed: true } : null
       failedAttempt = null
       showCompletedReply(session, text, result)
