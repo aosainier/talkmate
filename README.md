@@ -2,17 +2,17 @@
 
 # TalkMate
 
-**基于 Vue 3 + FastAPI + LangGraph + PostgreSQL 的 AI 沟通教练**
+**基于 Vue 3 + FastAPI + LangGraph + PostgreSQL 的 AI 沟通教练与模拟面试平台**
 
 ![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?style=flat-square&logo=fastapi&logoColor=white)
 ![LangGraph](https://img.shields.io/badge/LangGraph-1.2+-1C3C3C?style=flat-square)
 ![Vue 3.5](https://img.shields.io/badge/Vue-3.5-4FC08D?style=flat-square&logo=vuedotjs&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178C6?style=flat-square&logo=typescript&logoColor=white)
-![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17-4169E1?style=flat-square&logo=postgresql&logoColor=white)
+![PostgreSQL 17 + pgvector](https://img.shields.io/badge/PostgreSQL-17%20%2B%20pgvector-4169E1?style=flat-square&logo=postgresql&logoColor=white)
 ![License MIT](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)
 
-[在线演示](https://talkmate-demo.lustrousbatch16.chatgpt.site/) · [界面演示](#界面演示) · [核心亮点](#核心亮点) · [系统架构](#系统架构) · [性能与质量](#性能与质量) · [快速启动](#快速启动)
+[在线演示](https://talkmate-demo.lustrousbatch16.chatgpt.site/) · [界面演示](#界面演示) · [核心亮点](#核心亮点) · [系统架构](#系统架构) · [评测与质量](#评测与质量) · [技术栈与结构](#技术栈与项目结构) · [快速启动](#快速启动)
 
 </div>
 
@@ -35,12 +35,11 @@
 
 | 模块 | 工程实现 | 源码 |
 | --- | --- | --- |
-| **LangGraph 多意图编排与可控记忆** | 按意图路由至日常对话、模拟练习、外部聊天分析、沟通评分与会话复盘；候选记忆经用户修改与显式确认（`revision` 乐观锁条件更新防跨端覆盖，冲突返回 `409`）后按主题注入后续对话。 | [`graph.py`](app/agent/graph.py) · [`memory.py`](app/api/memory.py) |
-| **SSE 流式对话与一致交互** | 基于 HttpOnly Cookie 会话与 `X-TalkMate-Request: 1` CSRF 防护头的 POST SSE 流式输出，支持停止生成与原位重新生成（已归档复盘/评分轮次仅改写文案，不重复触发副作用）；Markdown 经自定义 AST 渲染，零 `v-html` 注入。 | [`chat.py`](app/api/chat.py) · [`useChat.ts`](frontend/src/composables/useChat.ts) · [`formatMessage.ts`](frontend/src/views/talkmate/formatMessage.ts) |
-| **混合检索 RAG、重排与引用溯源** | 按 Markdown 标题切分父/子块（子块 ≤500 字索引、父块 ≤1500 字回读）；多轮追问先经 Query Rewrite 消解指代（首轮零额外调用），再由 `pgvector` HNSW 向量索引与 GIN 倒排 Okapi BM25 双路召回、RRF（`k=60`）融合及 BGE-Reranker（FastEmbed ONNX / HTTP API）精排；最终命中的父块 ID 与来源标题落库并透传前端气泡下方可展开「参考依据」，同时兼容 `TOOL_BACKEND=mcp`。 | [`store.py`](app/rag/store.py) · [`bm25.py`](app/rag/bm25.py) · [`query_rewrite.py`](app/rag/query_rewrite.py) · [`reranker.py`](app/rag/reranker.py) |
-| **简历、JD 与代码仓深挖** | 支持上传 PDF / DOCX 简历并校验魔数与体积上限，结构化提取教育、技能与项目经历；对照目标 JD 输出匹配度评分、优势点、技能缺口与定制提纲；输入公开 GitHub 仓库地址时经严格域名校验拉取 README、核心目录树与清单文件，生成锚定真实文件路径的架构追问并支持一键带入对话演练。 | [`interview.py`](app/api/interview.py) · [`resume_parser.py`](app/interview/resume_parser.py) · [`jd_matcher.py`](app/interview/jd_matcher.py) · [`github_analyzer.py`](app/interview/github_analyzer.py) |
-| **程序规则闸门与开销优化** | `psycopg_pool` 连接池替代短连接、查询向量 `@lru_cache` 消除同轮重复嵌入、普通会话历史按索引截断最近 30 条、模拟动作与分析可行性由程序规则短路，控制单轮 LLM 与数据库开销。 | [`graph.py`](app/agent/graph.py) · [`store.py`](app/rag/store.py) |
-| **隐私边界与前端容错** | 粘贴的外部聊天原文仅在带 30 分钟 TTL 与 1000 条上限的内存暂存区流转，零落库；前端以 `Promise.allSettled` 并行加载消息、复盘与记忆，单项失败不阻塞主界面。 | [`chat.py`](app/api/chat.py) · [`useChat.ts`](frontend/src/composables/useChat.ts) |
+| **LangGraph 多意图编排与评分防幻觉** | 按意图动态路由至日常对话、模拟练习、外部聊天分析、沟通评分与会话复盘；评分要求模型附带原话逐字引用句（`quote`），由程序执行精确子串 + 滑动窗口模糊校验（阈值 `0.72`），自动剔除未通过校验的幻觉证据，全部失效时降级为无分数点评。 | [`graph.py`](app/agent/graph.py) · [`scoring.py`](app/agent/scoring.py) |
+| **LangGraph 模拟面试工作流与代码仓深挖** | 支持 PDF / DOCX 简历魔数头与体积校验解析、JD 岗位匹配分析，以及公开 GitHub 仓库域名白名单拉取（防 SSRF）生成锚定 `evidence_files` 的架构追问；`StateGraph` 实现三路并行扇出（简历/JD/知识库）、三模式实时切换（八股文/项目深挖/HR STAR）、追问上限与 Token 预算硬闸门；接入自研 PostgreSQL Checkpointer 实现跨进程断点恢复，结束后自动归档低分错题本并渲染 SVG 得分趋势图。 | [`interview.py`](app/api/interview.py) · [`workflow.py`](app/interview/workflow.py) · [`checkpointer.py`](app/interview/checkpointer.py) · [`growth.py`](app/interview/growth.py) |
+| **混合检索 RAG、重排与引用溯源** | 6 类 53 篇垂直沟通知识库按 Markdown 标题切分为父/子块（123 父块 / 369 子块，比例 `1:3.00`）；多轮追问经 Query Rewrite 消解指代（首轮零额外调用），再由 `pgvector` HNSW 向量索引与 GIN 倒排 Okapi BM25 双路召回、RRF（`k=60`）融合与 BGE-Reranker 精排；命中的父块 ID 与来源标题落库并透传前端气泡下方可展开「参考依据」，同时兼容独立 `stdio` MCP 工具服务。 | [`store.py`](app/rag/store.py) · [`bm25.py`](app/rag/bm25.py) · [`query_rewrite.py`](app/rag/query_rewrite.py) · [`reranker.py`](app/rag/reranker.py) |
+| **长期记忆生命周期与安全隐私边界** | 长期记忆支持查看、编辑、删除与 `revision` 乐观锁防并发覆盖（冲突返回 `409`）；内置互斥属性槽位冲突检测（如变更目标岗位/目标城市时自动覆盖旧记忆并写入审计历史）与 30 天指数半衰期时间衰减排序；粘贴的外部聊天原文仅在带 30 分钟 TTL 与上限的内存暂存区流转，零落库；全站采用 HttpOnly Cookie、`X-TalkMate-Request: 1` CSRF 防护头与滑动窗口限流。 | [`lifecycle.py`](app/memory/lifecycle.py) · [`memory.py`](app/api/memory.py) · [`chat.py`](app/api/chat.py) |
+| **SSE 流式交互与性能开销控制** | POST SSE 流式对话支持断连监听取消与原位重新生成（已归档复盘/评分轮次仅改写文案，不重复触发副作用）；Markdown 经自定义 AST 安全渲染，零 `v-html` 注入；后端采用 `psycopg_pool` 连接池、读阶段连接作用域复用与查询向量 `@lru_cache`，前端以 `Promise.allSettled` 并行加载、单项故障不阻塞主界面。 | [`chat.py`](app/api/chat.py) · [`db.py`](app/core/db.py) · [`useChat.ts`](frontend/src/composables/useChat.ts) · [`formatMessage.ts`](frontend/src/views/talkmate/formatMessage.ts) |
 
 ---
 
@@ -50,26 +49,67 @@
 flowchart LR
   Web["Vue 3 + TypeScript"] -->|"/talkmate-api"| Proxy["Vite 代理 / Nginx"]
   Proxy --> API["FastAPI + psycopg_pool"]
-  API --> Graph["LangGraph 多意图工作流"]
-  API --> Prep["简历 / JD / 代码仓深挖"]
-  Graph --> LLM["LLM / Embedding API"]
+  API --> Coach["对话教练 StateGraph"]
+  API --> Interview["模拟面试 StateGraph"]
+  API --> Prep["简历 / JD / 代码仓解析"]
+  Coach --> LLM["LLM / Embedding API"]
+  Interview --> LLM
   Prep --> LLM
   Prep --> GH["GitHub REST API（域名白名单）"]
-  Graph --> Tools["进程内工具 / MCP 子进程"]
+  Coach --> Tools["进程内工具 / MCP 子进程"]
   Tools --> RAG["Query Rewrite + BM25/pgvector RRF + BGE-Reranker"]
-  API --> DB[("PostgreSQL 17 + pgvector")]
+  Interview --> RAG
+  API --> DB[("PostgreSQL 17 + pgvector + Checkpoint")]
   RAG --> DB
 ```
 
-后端通过 `X-Request-ID` 贯穿 HTTP 请求与单行 JSON 结构化日志（`http_request` / `llm_call`），私人数据严格按 HttpOnly 会话账号隔离，关键业务写操作与状态流转均由程序代码控制。
+前后端通过同源代理与 HttpOnly Cookie 会话通信，`X-Request-ID` 贯穿 HTTP 请求与单行 JSON 结构化日志（`http_request` / `llm_call`），所有状态流转、权限校验与预算/追问闸门均由程序代码硬性控制。
+
+<details>
+<summary>展开查看：模拟面试 LangGraph 状态图流转</summary>
+
+```mermaid
+flowchart TD
+  S(["START"]) --> R["并行：简历/代码仓摘要"]
+  S --> J["并行：JD 考察重点提炼"]
+  S --> K["并行：内部知识库检索（故障可降级）"]
+  R --> Q["generate_question（三模式出题）"]
+  J --> Q
+  K --> Q
+  Q --> W["await_answer（interrupt + PostgreSQL Checkpoint）"]
+  W -->|"submit answer"| E["evaluate_answer（评分 + 追问/Token 预算闸门）"]
+  W -->|"switch mode"| Q
+  W -->|"finish"| P["generate_report（综合复盘 + 错题自动归档）"]
+  E -->|"followup（未达上限）"| F["ask_followup"]
+  F --> W
+  E -->|"next_question"| Q
+  E -->|"finish_report（题完或超预算）"| P
+  P --> END(["END"])
+```
+
+</details>
 
 ---
 
-## 性能与质量
+## 评测与质量
 
-- **对话链路开销控制**：无记忆普通聊天单轮串行 LLM 调用 ≤ **2 次**、数据库连接获取 ≤ **2 次**、同主题检索零重复向量化；模拟继续轮次由程序规则判定动作、零额外意图判断调用。
+### 检索对照实验（实测口径）
+
+基于内置 **53 篇知识文档 / 369 个子块** 与 **60 条检索样本**（`text-embedding-v3`，按文档去重截断至 Top-5，详表见 [`data/eval/report-2.2.md`](data/eval/report-2.2.md)）：
+
+| 检索方案 | 有效样本 | Recall@5 | MRR@5 | 说明 |
+| --- | ---: | ---: | ---: | --- |
+| 普通向量检索（Baseline，返回子块） | 60/60 | 94.17% | 0.7706 | 精确余弦基线 |
+| 父子切片检索（回读父块） | 60/60 | 94.17% | 0.7706 | 改善生成上下文完整度 |
+| **混合检索（BM25 + 向量 + RRF `k=60`）** | 60/60 | **95.83%** | **0.9153** | Recall **+1.67%**，MRR **+0.1447** |
+| 混合检索 + BGE-Reranker + Query Rewrite | 60/60 | — | — | 已完成离线模拟回归，待实测本地 BGE 权重 |
+
+### 对话路由、性能与自动化基线
+
+- **流式路由与消耗**（`deepseek-v4.1-flash`，`temperature=0`，48 条纯路由样本覆盖 6 种意图）：意图路由准确率 **48/48（100%）** · 工具调用准确率 **48/48（100%）** · TTFT P50 **2.74s** · 总延迟 P95 **11.21s** · 平均用量 **784.21 Token**。
+- **链路开销控制**：无记忆普通聊天单轮串行 LLM 调用 ≤ **2 次**、数据库连接获取 ≤ **2 次**、同主题检索零重复向量化；模拟练习继续轮次由程序规则判定动作、零额外意图判断调用。
 - **前端 Lighthouse 移动端基线**（生产构建 `/login`，Lighthouse 12.8.2）：性能 **100** · 无障碍 **100** · 最佳实践 **96**（FCP `1.3s` · LCP `1.6s` · TBT `10ms` · CLS `0`）。
-- **自动化 CI 与离线验收**：[GitHub Actions](.github/workflows/ci.yml) 在每次 Push/PR 自动运行 `pytest`、Phase 5 离线端到端验收（隔离临时 PostgreSQL Schema + 模拟模型）、前端 `eslint`、`vue-tsc`、`vitest`、生产/演示双构建与 Docker Compose 配置校验。
+- **自动化 CI 与离线验收**：[GitHub Actions](.github/workflows/ci.yml) 在每次 Push/PR 自动运行 `pytest`、Phase 5 离线端到端验收（隔离临时 PostgreSQL Schema + 阻断外网）、前端 `eslint`、`vue-tsc`、`vitest`、生产/演示双构建与 Docker Compose 配置校验。
 
 ---
 
@@ -77,14 +117,14 @@ flowchart LR
 
 | 层级 | 技术选型 |
 | --- | --- |
-| **前端** | Vue 3.5 · TypeScript · Vue Router 4 · Axios · Vite 6 · Vitest · Playwright |
-| **后端与 Agent** | Python 3.12（`>=3.11`） · FastAPI · LangGraph · `psycopg_pool` · uv |
-| **检索与协议** | PostgreSQL 17（`pgvector` HNSW + GIN BM25） · RRF 混合召回 · BGE-Reranker（FastEmbed ONNX） · MCP · SSE |
-| **工程与部署** | Docker Compose · Nginx（History 路由 + SSE 反代） · GitHub Actions |
+| **前端** | Vue 3.5 · TypeScript 6 · Vue Router 4 · Axios · Vite 6 · Vitest · Playwright |
+| **后端与 Agent** | Python 3.12（`>=3.11`） · FastAPI · LangGraph 1.2 · `psycopg_pool` · `pypdf` · `python-docx` · uv |
+| **检索与协议** | PostgreSQL 17（`pgvector` HNSW + GIN Okapi BM25） · RRF 融合 · BGE-Reranker（FastEmbed ONNX） · MCP · SSE |
+| **工程与部署** | Docker Compose · Nginx（History 路由 + SSE 反代 + 上传体限额） · GitHub Actions |
 
 ```text
 talkmate/
-├── app/                # 后端核心：FastAPI 路由、LangGraph 编排、RAG 检索、简历/JD/代码仓解析与 DB 层
+├── app/                # 后端核心：FastAPI 路由、LangGraph 编排、RAG 检索、面试准备与 DB 层
 ├── frontend/           # Vue 3 + TypeScript 前端工程、工作台组件与独立零依赖演示模式
 ├── mcp_server/         # 可选独立 stdio MCP 工具服务（按进程参数绑定用户隔离）
 ├── data/knowledge/     # 内置沟通知识库（6 类 53 篇 Markdown 父子切片源数据）
@@ -108,7 +148,9 @@ npm --prefix frontend run build:demo
 npm --prefix frontend run preview:demo
 ```
 
-打开终端提示的地址，选择「怎么开口说项目延期」，发送一句话后点击「生成本次复盘」，或在「个人记忆」中修改并确认候选记录（刷新即重置）。
+打开终端提示的地址即可体验完整双工作区（数据保存在浏览器内存，刷新即重置）：
+- **对话教练**：选择「怎么开口说项目延期」体验流式对话、生成会话复盘，并在「个人记忆」中审核、编辑、删除记录与查看时间衰减权重。
+- **面试准备**：体验简历解析、JD 匹配分析、GitHub 代码仓深挖、LangGraph 模拟面试（含模式切换、预算进度条与断点恢复），以及「复盘与成长」得分趋势图与错题本。
 
 ### 方式二：Docker Compose 启动完整应用
 
@@ -137,11 +179,12 @@ npm --prefix frontend run dev
 
 #### 知识库向量入库与 MCP
 
-内置知识库覆盖职场、面试、人际、冲突、情绪与商务沟通。每篇按场景组织，提供判断依据、可改写示例和常见分支。离线验收复用生产切片器，输出六类文档数量、父子块比例和完全相同的父子块数量。
+内置知识库覆盖职场、面试、人际、冲突、情绪与商务沟通 6 大分类，共 53 篇场景文档（123 父块 / 369 子块）。
 
 ```sh
-# 离线检查内置知识库（无需数据库、模型或 API Key）
+# 离线检查内置知识库与评测集（无需数据库、模型或 API Key）
 uv run --locked python -m scripts.verify_knowledge_chunks
+uv run --locked python -m scripts.verify_eval_dataset
 
 # 本地环境入库（Compose 部署可改为 docker compose ... exec backend python -m scripts.ingest_knowledge）
 uv run --locked python -m scripts.ingest_knowledge
