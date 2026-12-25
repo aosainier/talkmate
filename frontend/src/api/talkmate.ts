@@ -84,6 +84,7 @@ export interface Memory {
   status: MemoryStatus
   revision: number
   updated_at?: string
+  decay_weight?: number
 }
 
 export interface MemoryCandidatePayload {
@@ -104,11 +105,13 @@ export interface MemoryChanges {
 export interface MemoryResponse {
   memory: Memory | null
   prompt?: string | null
+  superseded_ids?: string[]
 }
 
 export interface MemoryReviewResponse {
   memory: Memory
   prompt?: string | null
+  superseded_ids?: string[]
 }
 
 export interface HistoryResponse {
@@ -251,6 +254,160 @@ export interface RepoDeepDivePayload {
   jd_text?: string | null
 }
 
+export type InterviewMode = 'baguwen' | 'project_deep_dive' | 'hr_star'
+export type InterviewStatus = 'in_progress' | 'completed'
+
+export interface InterviewQuestion {
+  question_index: number
+  mode: InterviewMode
+  topic: string
+  question: string
+  expected_points: string[]
+  is_followup: boolean
+  followup_round: number
+}
+
+export interface InterviewEvaluationSummary {
+  depth_score: number
+  clarity_score: number
+  relevance_score: number
+  strengths: string[]
+  improvements: string[]
+}
+
+export interface InterviewTranscriptItem {
+  kind: 'question' | 'followup' | 'answer' | 'evaluation' | 'system'
+  question_index: number
+  mode: InterviewMode
+  content: string
+  topic: string
+  followup_round: number
+  evaluation?: InterviewEvaluationSummary | null
+  route_decision?: string | null
+  route_reason?: string | null
+}
+
+export interface InterviewDimensionScore {
+  dimension: string
+  score: number
+  comment: string
+}
+
+export interface QuestionReviewItem {
+  question_index: number
+  mode: InterviewMode
+  topic: string
+  question: string
+  score: number
+  strengths: string[]
+  improvements: string[]
+  reference_points: string[]
+}
+
+export interface InterviewFinalReport {
+  overall_score: number
+  summary: string
+  dimension_scores: InterviewDimensionScore[]
+  highlights: string[]
+  weak_points: string[]
+  question_reviews: QuestionReviewItem[]
+  degraded: boolean
+  degraded_notes: string[]
+}
+
+export interface InterviewSessionSummary {
+  id: string
+  title: string
+  mode: InterviewMode
+  status: InterviewStatus
+  max_questions: number
+  max_followups: number
+  token_budget: number
+  token_used: number
+  current_question_index: number
+  overall_score?: number | null
+  created_at: string
+  updated_at: string
+}
+
+export interface InterviewSessionDetail extends InterviewSessionSummary {
+  current_followup_count: number
+  resume_brief: string
+  jd_brief: string
+  knowledge_snippets: Array<{ doc_id: string; title: string; category?: string | null; snippet: string }>
+  current_question?: InterviewQuestion | null
+  transcript: InterviewTranscriptItem[]
+  degraded_notes: string[]
+  final_report?: InterviewFinalReport | null
+}
+
+export interface CreateInterviewSessionPayload {
+  mode: InterviewMode
+  target_position?: string
+  jd_text: string
+  resume_id?: string | null
+  repo_report_id?: string | null
+  max_questions?: number
+  max_followups?: number
+  token_budget?: number
+}
+
+export type MistakeStatus = 'todo' | 'mastered'
+
+export interface MistakeRecord {
+  id: string
+  session_id?: string | null
+  question_index: number
+  mode: InterviewMode
+  topic: string
+  question: string
+  score: number
+  weak_points: string[]
+  improvements: string[]
+  reference_points: string[]
+  status: MistakeStatus
+  review_note: string
+  created_at: string
+  updated_at: string
+}
+
+export interface UpdateMistakePayload {
+  status?: MistakeStatus
+  review_note?: string
+}
+
+export interface InterviewTrendPoint {
+  session_id: string
+  title: string
+  mode: InterviewMode
+  overall_score: number
+  question_count: number
+  completed_at: string
+}
+
+export interface ModeScoreStat {
+  mode: InterviewMode
+  count: number
+  average_score: number
+}
+
+export interface WeakTopicStat {
+  topic: string
+  count: number
+}
+
+export interface InterviewGrowthResponse {
+  total_completed: number
+  average_score: number | null
+  best_score: number | null
+  latest_delta: number | null
+  todo_mistakes_count: number
+  mastered_mistakes_count: number
+  trend_points: InterviewTrendPoint[]
+  mode_averages: ModeScoreStat[]
+  top_weak_topics: WeakTopicStat[]
+}
+
 export interface ApiError extends Error {
   status?: number
 }
@@ -311,6 +468,8 @@ const threadPath = (threadId: string): string => '/api/chat/' + encodeURICompone
 const memoryPath = (memoryId: string): string => '/api/memory/' + encodeURIComponent(memoryId)
 const resumePath = (resumeId: string): string => '/api/interview/resumes/' + encodeURIComponent(resumeId)
 const reportPath = (reportId: string): string => '/api/interview/reports/' + encodeURIComponent(reportId)
+const interviewSessionPath = (sessionId: string): string => '/api/interview/sessions/' + encodeURIComponent(sessionId)
+const mistakePath = (mistakeId: string): string => '/api/interview/mistakes/' + encodeURIComponent(mistakeId)
 
 async function chatStream(
   threadId: string,
@@ -461,6 +620,20 @@ export const talkmate = {
       data: { revision, topic, observation, reason },
       signal,
     }),
+  updateMemory: (
+    memoryId: string,
+    revision: number,
+    { topic, observation, reason }: MemoryChanges,
+    { signal }: { signal?: AbortSignal } = {}
+  ) =>
+    request<MemoryReviewResponse>('post', memoryPath(memoryId) + '/update', {
+      data: { revision, topic, observation, reason },
+      signal,
+    }),
+  deleteMemory: (memoryId: string, { signal }: { signal?: AbortSignal } = {}) =>
+    request<{ deleted: boolean }>('delete', memoryPath(memoryId), {
+      signal,
+    }),
   uploadResume: (file: File, options?: RequestOptions) => {
     const formData = new FormData()
     formData.append('file', file)
@@ -501,4 +674,55 @@ export const talkmate = {
       signal,
       validateStatus: (status) => status === 204,
     }),
+  createInterviewSession: (payload: CreateInterviewSessionPayload, options?: RequestOptions) =>
+    request<InterviewSessionDetail>('post', '/api/interview/sessions', {
+      data: payload,
+      timeout: 120_000,
+      ...options,
+    }),
+  interviewSessions: (options?: RequestOptions) =>
+    request<InterviewSessionSummary[]>('get', '/api/interview/sessions', options),
+  interviewSession: (sessionId: string, options?: RequestOptions) =>
+    request<InterviewSessionDetail>('get', interviewSessionPath(sessionId), options),
+  submitInterviewAnswer: (sessionId: string, answer: string, options?: RequestOptions) =>
+    request<InterviewSessionDetail>('post', interviewSessionPath(sessionId) + '/answer', {
+      data: { answer },
+      timeout: 120_000,
+      ...options,
+    }),
+  switchInterviewMode: (sessionId: string, mode: InterviewMode, options?: RequestOptions) =>
+    request<InterviewSessionDetail>('post', interviewSessionPath(sessionId) + '/mode', {
+      data: { mode },
+      timeout: 120_000,
+      ...options,
+    }),
+  finishInterviewSession: (sessionId: string, options?: RequestOptions) =>
+    request<InterviewSessionDetail>('post', interviewSessionPath(sessionId) + '/finish', {
+      timeout: 120_000,
+      ...options,
+    }),
+  deleteInterviewSession: (sessionId: string, { signal }: { signal?: AbortSignal } = {}) =>
+    request<void>('delete', interviewSessionPath(sessionId), {
+      signal,
+      validateStatus: (status) => status === 204,
+    }),
+  interviewMistakes: (filters?: { status?: MistakeStatus; mode?: InterviewMode }, options?: RequestOptions) => {
+    const query = new URLSearchParams()
+    if (filters?.status) query.set('status', filters.status)
+    if (filters?.mode) query.set('mode', filters.mode)
+    const suffix = query.toString()
+    return request<MistakeRecord[]>('get', suffix ? `/api/interview/mistakes?${suffix}` : '/api/interview/mistakes', options)
+  },
+  reviewInterviewMistake: (mistakeId: string, payload: UpdateMistakePayload, options?: RequestOptions) =>
+    request<MistakeRecord>('post', mistakePath(mistakeId) + '/review', {
+      data: payload,
+      ...options,
+    }),
+  deleteInterviewMistake: (mistakeId: string, { signal }: { signal?: AbortSignal } = {}) =>
+    request<void>('delete', mistakePath(mistakeId), {
+      signal,
+      validateStatus: (status) => status === 204,
+    }),
+  interviewGrowth: (options?: RequestOptions) =>
+    request<InterviewGrowthResponse>('get', '/api/interview/growth', options),
 }

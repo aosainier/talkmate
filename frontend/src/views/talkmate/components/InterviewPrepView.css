@@ -54,13 +54,13 @@
 
 .tm-prep-tabs {
   display: inline-grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 4px;
   padding: 4px;
   border: 1px solid var(--tm-border);
   border-radius: 12px;
   background: var(--tm-surface-subtle);
-  max-width: 560px;
+  max-width: 860px;
 }
 
 .tm-prep-tabs button {
@@ -686,6 +686,7 @@
   .tm-prep-tabs {
     width: 100%;
     max-width: none;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .tm-prep-tabs button {

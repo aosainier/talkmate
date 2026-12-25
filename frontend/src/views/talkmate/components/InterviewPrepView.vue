@@ -48,6 +48,26 @@
           <span>GitHub 代码仓深挖</span>
           <em v-if="repoReports.length" class="tm-prep-count">{{ repoReports.length }}</em>
         </button>
+        <button
+          id="tm-prep-tab-mock"
+          type="button"
+          role="tab"
+          :aria-selected="activeTab === 'mock'"
+          @click="emit('update:activeTab', 'mock')"
+        >
+          <span>模拟面试</span>
+          <em v-if="sessions.length" class="tm-prep-count">{{ sessions.length }}</em>
+        </button>
+        <button
+          id="tm-prep-tab-growth"
+          type="button"
+          role="tab"
+          :aria-selected="activeTab === 'growth'"
+          @click="emit('update:activeTab', 'growth')"
+        >
+          <span>复盘与成长</span>
+          <em v-if="todoMistakeCount" class="tm-prep-count">{{ todoMistakeCount }}</em>
+        </button>
       </div>
 
       <p v-if="error" class="tm-error" role="alert">
@@ -349,7 +369,7 @@
       </div>
 
       <!-- Tab 3: GitHub 代码仓深挖 -->
-      <div v-else class="tm-prep-grid" role="tabpanel" aria-labelledby="tm-prep-tab-repo">
+      <div v-else-if="activeTab === 'repo'" class="tm-prep-grid" role="tabpanel" aria-labelledby="tm-prep-tab-repo">
         <div class="tm-prep-side">
           <form class="tm-prep-form" @submit.prevent="submitRepo">
             <h3>分析公开 GitHub 仓库</h3>
@@ -500,6 +520,36 @@
           </article>
         </div>
       </div>
+
+      <!-- Tab 4: LangGraph 模拟面试 -->
+      <MockInterviewPanel
+        v-else-if="activeTab === 'mock'"
+        :resumes="resumes"
+        :repo-reports="repoReports"
+        :sessions="sessions"
+        :current-session="currentSession"
+        :creating="creatingSession"
+        :submitting="submittingAnswer"
+        :switching="switchingMode"
+        :finishing="finishingSession"
+        @create-session="emit('create-session', $event)"
+        @select-session="emit('select-session', $event)"
+        @delete-session="emit('delete-session', $event)"
+        @submit-answer="emit('submit-answer', $event)"
+        @switch-mode="emit('switch-mode', $event)"
+        @finish="emit('finish-session')"
+      />
+
+      <!-- Tab 5: 复盘与成长追踪（错题本 + 得分趋势） -->
+      <InterviewGrowthPanel
+        v-else
+        :growth="growth"
+        :mistakes="mistakes"
+        :updating-mistake-id="updatingMistakeId"
+        @review-mistake="(id, payload) => emit('review-mistake', id, payload)"
+        @delete-mistake="emit('delete-mistake', $event)"
+        @practice="emit('practice', $event)"
+      />
     </div>
   </section>
 </template>
@@ -516,16 +566,25 @@ import {
   Warning,
 } from '@element-plus/icons-vue'
 import type {
+  CreateInterviewSessionPayload,
+  InterviewGrowthResponse,
+  InterviewMode,
+  InterviewSessionDetail,
+  InterviewSessionSummary,
   JobMatchAnalysis,
   JobMatchPayload,
+  MistakeRecord,
   PrepReportRecord,
   RepoDeepDivePayload,
   RepoDeepDiveResult,
   ResumeRecord,
   ResumeSummary,
+  UpdateMistakePayload,
 } from '@/api/talkmate'
 import type { InterviewTab } from '../../../composables/useInterviewPrep'
 import { shortDate } from '../../../composables/useWorkspace'
+import MockInterviewPanel from './MockInterviewPanel.vue'
+import InterviewGrowthPanel from './InterviewGrowthPanel.vue'
 
 const props = defineProps<{
   activeTab: InterviewTab
@@ -535,10 +594,19 @@ const props = defineProps<{
   repoReports: PrepReportRecord<RepoDeepDiveResult>[]
   currentMatchReport: PrepReportRecord<JobMatchAnalysis> | null
   currentRepoReport: PrepReportRecord<RepoDeepDiveResult> | null
+  sessions: InterviewSessionSummary[]
+  currentSession: InterviewSessionDetail | null
+  mistakes: MistakeRecord[]
+  growth: InterviewGrowthResponse | null
+  updatingMistakeId: string | null
   loading: boolean
   uploading: boolean
   matching: boolean
   analyzingRepo: boolean
+  creatingSession: boolean
+  submittingAnswer: boolean
+  switchingMode: boolean
+  finishingSession: boolean
   error: string
   notice: string
 }>()
@@ -554,6 +622,14 @@ const emit = defineEmits<{
   'match-job': [payload: JobMatchPayload]
   'analyze-repo': [payload: RepoDeepDivePayload]
   'delete-report': [id: string]
+  'create-session': [payload: CreateInterviewSessionPayload]
+  'select-session': [id: string]
+  'delete-session': [id: string]
+  'submit-answer': [answer: string]
+  'switch-mode': [mode: InterviewMode]
+  'finish-session': []
+  'review-mistake': [mistakeId: string, payload: UpdateMistakePayload]
+  'delete-mistake': [mistakeId: string]
   practice: [prompt: string]
 }>()
 
@@ -568,6 +644,7 @@ const repoResumeId = ref('')
 const repoJdText = ref('')
 
 const busy = computed(() => props.loading || props.uploading || props.matching || props.analyzingRepo)
+const todoMistakeCount = computed(() => props.mistakes.filter((item) => item.status === 'todo').length)
 
 watch(
   () => [props.selectedResume?.id, props.resumes] as const,

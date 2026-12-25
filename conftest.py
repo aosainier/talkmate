@@ -214,10 +214,11 @@ def fresh_schema_db(local_db_connection, monkeypatch):
 
 @pytest.fixture
 def chat_db(isolated_db, monkeypatch):
-    """接通聊天、记忆与面试准备存储的真实 PostgreSQL 测试事务。"""
+    """接通聊天、记忆与面试准备存储（含 LangGraph Checkpoint）的真实 PostgreSQL 测试事务。"""
     monkeypatch.setattr("app.chat.store.get_connection", isolated_db)
     monkeypatch.setattr("app.memory.store.get_connection", isolated_db)
     monkeypatch.setattr("app.interview.store.get_connection", isolated_db)
+    monkeypatch.setattr("app.interview.checkpointer.get_connection", isolated_db)
     return isolated_db
 
 
@@ -325,6 +326,7 @@ def make_fake_llm(monkeypatch):
         monkeypatch.setattr("app.interview.resume_parser.get_llm", lambda: fake)
         monkeypatch.setattr("app.interview.jd_matcher.get_llm", lambda: fake)
         monkeypatch.setattr("app.interview.github_analyzer.get_llm", lambda: fake)
+        monkeypatch.setattr("app.interview.workflow.get_llm", lambda: fake)
         return fake
 
     return _make

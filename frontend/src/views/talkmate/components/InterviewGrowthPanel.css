@@ -1,0 +1,350 @@
+.tm-growth {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.tm-growth-kpis {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.tm-growth-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--tm-border);
+  border-radius: 13px;
+  background: var(--tm-surface);
+  box-shadow: var(--tm-shadow-sm);
+}
+
+.tm-growth-kpi small {
+  font-size: 13px;
+  color: var(--tm-muted);
+}
+
+.tm-growth-kpi strong {
+  font-size: 26px;
+  line-height: 1.1;
+  color: var(--tm-ink);
+}
+
+.tm-growth-kpi strong.is-up {
+  color: var(--tm-good);
+}
+
+.tm-growth-kpi strong.is-down {
+  color: var(--tm-danger);
+}
+
+.tm-growth-kpi span {
+  font-size: 12.5px;
+  color: var(--tm-muted);
+}
+
+.tm-growth-charts {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(260px, 1fr);
+  gap: 16px;
+}
+
+.tm-growth-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.tm-growth-section-head h3,
+.tm-growth-side-card h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--tm-ink);
+}
+
+.tm-growth-section-head p {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: var(--tm-muted);
+}
+
+.tm-trend-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.tm-trend-grid {
+  stroke: var(--tm-border);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+}
+
+.tm-trend-axis,
+.tm-trend-label {
+  fill: var(--tm-muted);
+  font-size: 11px;
+}
+
+.tm-trend-area {
+  fill: var(--tm-accent-soft);
+  opacity: 0.72;
+}
+
+.tm-trend-line {
+  fill: none;
+  stroke: var(--tm-accent);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tm-trend-dot {
+  fill: var(--tm-surface);
+  stroke: var(--tm-accent);
+  stroke-width: 2.5;
+}
+
+.tm-trend-score {
+  fill: var(--tm-ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.tm-growth-modes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tm-growth-mode-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tm-growth-mode-top {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13.5px;
+  color: var(--tm-ink-2);
+}
+
+.tm-growth-weak-wrap {
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--tm-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tm-growth-weak-wrap h4 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--tm-ink);
+}
+
+.tm-weak-chip {
+  cursor: pointer;
+}
+
+.tm-weak-chip.is-active {
+  border-color: var(--tm-accent);
+  background: var(--tm-accent-soft);
+  color: var(--tm-accent-ink);
+  font-weight: 600;
+}
+
+.tm-growth-empty-inline,
+.tm-growth-muted {
+  padding: 18px 14px;
+  border-radius: 10px;
+  background: var(--tm-surface-subtle);
+  color: var(--tm-muted);
+  font-size: 13.5px;
+  text-align: center;
+}
+
+.tm-growth-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.tm-growth-filters select {
+  padding: 6px 10px;
+  border: 1px solid var(--tm-border-strong);
+  border-radius: 8px;
+  background: var(--tm-bg);
+  color: var(--tm-ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.tm-growth-clear-btn {
+  padding: 5px 10px;
+  border: 1px solid var(--tm-accent-border);
+  border-radius: 999px;
+  background: var(--tm-accent-soft);
+  color: var(--tm-accent-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.tm-mistake-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tm-mistake-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--tm-border);
+  border-radius: 12px;
+  background: var(--tm-surface-subtle);
+}
+
+.tm-mistake-card.is-mastered {
+  opacity: 0.85;
+  border-color: var(--tm-good-soft);
+}
+
+.tm-mistake-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.tm-mistake-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.tm-mistake-score {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.tm-mistake-score.is-low {
+  background: var(--tm-danger-soft);
+  color: var(--tm-danger);
+}
+
+.tm-mistake-score.is-mid {
+  background: var(--tm-warn-soft);
+  color: var(--tm-warn);
+}
+
+.tm-mistake-status {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.tm-mistake-status.is-todo {
+  background: var(--tm-tip-soft);
+  color: var(--tm-tip);
+}
+
+.tm-mistake-status.is-mastered {
+  background: var(--tm-good-soft);
+  color: var(--tm-good);
+}
+
+.tm-mistake-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tm-mistake-toggle,
+.tm-mistake-save {
+  padding: 4px 10px;
+  border: 1px solid var(--tm-border-strong);
+  border-radius: 8px;
+  background: var(--tm-surface);
+  color: var(--tm-ink-2);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.tm-mistake-toggle:hover:not(:disabled),
+.tm-mistake-save:hover:not(:disabled) {
+  background: var(--tm-surface-hover);
+}
+
+.tm-mistake-question {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.55;
+  color: var(--tm-ink);
+}
+
+.tm-mistake-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  font-size: 13.5px;
+  color: var(--tm-ink-2);
+}
+
+.tm-mistake-details small {
+  display: block;
+  margin-bottom: 3px;
+  font-weight: 600;
+  color: var(--tm-muted);
+}
+
+.tm-mistake-details ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.tm-mistake-note {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.tm-mistake-note input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--tm-border-strong);
+  border-radius: 8px;
+  background: var(--tm-bg);
+  color: var(--tm-ink);
+  font: inherit;
+  font-size: 13.5px;
+}
+
+@media (max-width: 960px) {
+  .tm-growth-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .tm-growth-charts,
+  .tm-mistake-details {
+    grid-template-columns: 1fr;
+  }
+}

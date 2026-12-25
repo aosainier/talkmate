@@ -538,6 +538,104 @@ def init_db() -> None:
             ON interview_prep_reports (user_id, kind, created_at DESC)
             """
         )
+        # 模拟面试工作流：LangGraph Checkpoint 持久化表与会话业务表。
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS interview_checkpoints (
+                thread_id TEXT NOT NULL,
+                checkpoint_ns TEXT NOT NULL DEFAULT '',
+                checkpoint_id TEXT NOT NULL,
+                parent_checkpoint_id TEXT,
+                type TEXT NOT NULL,
+                checkpoint BYTEA NOT NULL,
+                metadata_type TEXT NOT NULL,
+                metadata BYTEA NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id)
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS interview_checkpoints_thread_ns_id
+            ON interview_checkpoints (thread_id, checkpoint_ns, checkpoint_id DESC)
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS interview_checkpoint_writes (
+                thread_id TEXT NOT NULL,
+                checkpoint_ns TEXT NOT NULL DEFAULT '',
+                checkpoint_id TEXT NOT NULL,
+                task_id TEXT NOT NULL,
+                idx INTEGER NOT NULL,
+                channel TEXT NOT NULL,
+                type TEXT NOT NULL,
+                blob BYTEA NOT NULL,
+                task_path TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id, task_id, idx)
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS interview_sessions (
+                id UUID PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                thread_id TEXT UNIQUE NOT NULL,
+                resume_id UUID REFERENCES interview_resumes(id) ON DELETE SET NULL,
+                repo_report_id UUID REFERENCES interview_prep_reports(id) ON DELETE SET NULL,
+                title TEXT NOT NULL,
+                mode TEXT NOT NULL CHECK (mode IN ('baguwen', 'project_deep_dive', 'hr_star')),
+                status TEXT NOT NULL CHECK (status IN ('in_progress', 'completed')),
+                max_questions INTEGER NOT NULL,
+                max_followups INTEGER NOT NULL,
+                token_budget INTEGER NOT NULL,
+                token_used INTEGER NOT NULL DEFAULT 0,
+                current_question_index INTEGER NOT NULL DEFAULT 0,
+                overall_score INTEGER,
+                state_snapshot JSONB NOT NULL DEFAULT '{}'::jsonb,
+                final_report JSONB,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS interview_sessions_user_updated
+            ON interview_sessions (user_id, updated_at DESC)
+            """
+        )
+        # 面试错题本：自动归档模拟面试低分题目与薄弱知识点，支持状态追踪与复习备注。
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS interview_mistake_book (
+                id UUID PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                session_id UUID REFERENCES interview_sessions(id) ON DELETE SET NULL,
+                question_index INTEGER NOT NULL DEFAULT 1,
+                mode TEXT NOT NULL CHECK (mode IN ('baguwen', 'project_deep_dive', 'hr_star')),
+                topic TEXT NOT NULL,
+                question TEXT NOT NULL,
+                score INTEGER NOT NULL CHECK (score BETWEEN 1 AND 5),
+                weak_points JSONB NOT NULL DEFAULT '[]'::jsonb,
+                improvements JSONB NOT NULL DEFAULT '[]'::jsonb,
+                reference_points JSONB NOT NULL DEFAULT '[]'::jsonb,
+                status TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo', 'mastered')),
+                review_note TEXT NOT NULL DEFAULT '',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                UNIQUE (user_id, session_id, question_index)
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS interview_mistake_book_user_status_updated
+            ON interview_mistake_book (user_id, status, updated_at DESC)
+            """
+        )
 
 
 def pgvector_extension_schema(connection: psycopg.Connection) -> str | None:
