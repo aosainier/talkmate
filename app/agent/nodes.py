@@ -2,14 +2,14 @@
 
 节点统一形态：输入当前 State，返回对 State 的增量更新（dict）。
 
-第 5 步升级：工作流节点内部拥有"小决策"（judgments.py 的结构化判断），
-不再只是"换个提示词的聊天"：
-- problem_solving_node   先判断信息是否充分 -> 直接回答 / 只回澄清问题
+各业务分支职责：
+- problem_solving_node   先按信息充分性分流 -> 直接回答 / 只回澄清问题，并挂载工具循环
 - emotional_sharing_node 先判断支持策略     -> 纯共情 / 共情+轻建议
 - explore_guide_node     提问策略提示词（一次一问、围绕场景）
 - normal_chat_node       朋友式闲聊提示词（明确求助才给建议）
-后续步骤新增：chat_analysis_node（REQ-04/05）、chat_review_node（REQ-03）、
-simulation_node（REQ-06，开始/进行中两段式 + 场景化复盘）。
+- chat_analysis_node     外部/本会话沟通表现分析与结构化评分
+- chat_review_node       生成会话复盘存档并触发候选记忆提取
+- simulation_node        开始/进行中两段式模拟练习与场景化复盘
 
 route_by_intent 是条件边的路由函数：读 State.intent -> 返回意图值，
 "意图 -> 节点"的映射由 graph.py 的 path_map 承担。
@@ -136,8 +136,8 @@ def intent_node(state: ChatState) -> dict:
     """意图识别节点：调用 classify_intent_result（含兜底），结果写入 State。
 
     有进行中的模拟练习时把配置传给分类器，场景内的发言仍归模拟练习。
-    问题解决轮的"信息是否充分"随意图在同一次结构化调用中一并判出
-    （性能任务 2b），problem_check 不再为它单独调用模型。
+    问题解决轮的“信息是否充分”随意图在同一次结构化调用中一并判出，
+    problem_check 不再为它单独调用模型。
     """
     return intent_update(classify_intent_result(state["messages"], state.get("active_simulation")))
 
@@ -156,8 +156,8 @@ def problem_check_node(state: ChatState) -> dict:
     """问题解决第一段：按意图阶段判出的信息充分性分流。
 
     信息不足 -> 本轮只回一个澄清问题，直接结束（路由函数据此分流），
-    "先要背景再回答"由程序控制（约束 #6）；判断已并入意图调用
-    （性能任务 2b），本节点零模型调用。判断缺失（兜底路径）或信息充分
+    "先要背景再回答"由程序控制（约束 #6）；判断已并入意图调用，
+    本节点零额外模型调用。判断缺失（兜底路径）或信息充分
     -> 只更新 next_action，交给 problem_solving 生成。
     """
     answerability = state.get("answerability") or {}
@@ -246,7 +246,7 @@ def simulation_node(state: ChatState) -> dict:
     提案失败或信息不足 -> 预设关键字兜底配置或程序场景菜单（零模型文案）。
     进行中（API 层注入 active_simulation）：程序关键词判定动作——
     继续对话（角色内生成）/ 暂停拿建议（教练模式）/ 切换模式 / 换场景拒绝 /
-    结束练习 -> 场景化复盘；未命中关键词的发言按场景内继续处理（性能任务 2a）。
+    结束练习 -> 场景化复盘；未命中关键词的发言按场景内继续处理（零额外模型调用）。
     事件（started/mode_switched/finished）写入 State.simulation，
     由 API 层维护 simulations 表；节点不碰数据库。
     """
@@ -288,7 +288,7 @@ def _simulation_start(state: ChatState) -> dict:
 def _simulation_turn(state: ChatState, active: dict) -> dict:
     """进行中的一轮：程序动作判定 -> 继续/教练/切换/换场景/结束。
 
-    动作判定是纯程序关键词规则（judge_turn，性能任务 2a），不存在可失败的
+    由确定性关键词规则判定控制动作（judge_turn，零额外 LLM 调用），不存在可失败的
     LLM 判断步骤；角色生成失败时 generate_continue 返回程序兜底文案，
     用户仍得到对话。
     """
@@ -525,7 +525,7 @@ def chat_review_node(state: ChatState) -> dict:
     """聊天复盘工作流（REQ-03）：生成结构化复盘并渲染为聊天回复。
 
     结构化结果同时写入 State.review，由 API 层负责存档（chat_reviews 表）
-    和触发 Memory 自动提取（见交接文档决策记录第 2 条）；
+    并触发 Memory 自动提取；
     节点本身不碰数据库——数据的存档与授权始终由程序层控制。
     历史材料不足时 generate_chat_review 返回 None，此处直接礼貌说明。
     """

@@ -2,7 +2,7 @@
 
 业务目的：
 - 识别用户当前交流目的，是整张图"分流"的依据；
-- 用结构化输出（步骤 2 已验证）强制模型返回 IntentResult，
+- 通过结构化输出约束模型返回 IntentResult，
   而不是自由发挥的文本——识别结果要喂给条件边做程序化路由，
   所以必须是可靠的结构化数据。
 
@@ -12,8 +12,8 @@
 - 模型返回 None -> 探索引导；
 - 置信度 < 0.5 -> 探索引导（对应 REQ-01"模糊表达 -> 引导具体化"）。
 
-性能任务 2b：问题解决轮的"信息是否充分"判断随意图在同一次结构化调用中
-一并判出（IntentResult.answerable），problem_check 节点不再单独调用模型。
+性能优化：问题解决轮的“信息是否充分”判断随意图识别在同一次结构化调用中
+一并输出（IntentResult.answerable），problem_check 节点零额外模型调用。
 """
 
 from typing import Literal
@@ -43,7 +43,7 @@ class IntentResult(BaseModel):
     ]
     confidence: float = Field(ge=0, le=1)  # 越界值会触发校验异常 -> 走兜底
     reason: str
-    # 仅 intent=问题解决 时填写（性能任务 2b）：仅凭已有背景能否给出具体建议；
+    # 仅 intent=问题解决 时填写：判断仅凭已有背景能否给出具体建议；
     # 其他意图为 None。None（缺省/兜底）按"信息充分"处理，降级为直接回答。
     answerable: bool | None = None
     clarification_question: str = ""  # answerable=False 时给出的澄清问题

@@ -1,9 +1,9 @@
-# 联动后端和独立的 PostgreSQL，数据库通过 Compose 内部网络访问。
+# 编排 FastAPI 后端与 PostgreSQL（pgvector/pgvector:pg17），数据库仅暴露在 Compose 内部网络并通过健康检查控制启动顺序。
 name: talkmate
 
 services:
   postgres:
-    image: postgres:17-bookworm
+    image: pgvector/pgvector:pg17
     environment:
       POSTGRES_DB: talkmate
       POSTGRES_USER: talkmate
@@ -22,7 +22,7 @@ services:
     image: talkmate-backend:local
     env_file: .env
     environment:
-      # 由 libpq 单独读取密码，密码中的特殊字符无需写入连接 URI。
+      # 通过 PGPASSWORD 独立传递数据库密码，避免连接串中出现特殊字符转义问题。
       DATABASE_URL: postgresql://talkmate@postgres:5432/talkmate
       PGPASSWORD: ${TALKMATE_POSTGRES_PASSWORD:?set TALKMATE_POSTGRES_PASSWORD in .env}
     depends_on:

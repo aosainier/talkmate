@@ -1,4 +1,4 @@
-"""运行步骤 32 的离线接口与 Agent 端到端验收，跳过用例也视为未完成。"""
+"""运行离线接口与 Agent 端到端验收（强制阻断外网连接，存在跳过用例即视为未通过）。"""
 
 import sys
 from pathlib import Path

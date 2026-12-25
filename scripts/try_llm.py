@@ -1,4 +1,4 @@
-"""步骤 2 验证脚本：真实调用当前供应商 LLM，验证三项能力。
+"""LLM 连通性与能力冒烟脚本：验证普通对话、流式输出与结构化输出三项基础能力。
 
 会产生少量真实 token 费用（DeepSeek 单次几分钱以内）。
 用法（项目根目录）：
@@ -20,11 +20,7 @@ from app.core.llm import get_llm  # noqa: E402
 
 
 class IntentResult(BaseModel):
-    """意图识别结果的结构化定义。
-
-    这就是第 4 步意图识别节点的雏形：让模型不再自由发挥输出文本，
-    而是必须返回符合此结构的数据。这里先借它验证结构化输出能力。
-    """
+    """用于意图识别与业务节点的 structured output 能力验证。"""
 
     intent: Literal["问题解决", "探索引导", "情绪倾诉", "普通交流"]
     confidence: float
@@ -58,7 +54,7 @@ def main() -> int:
         print(f"[失败] 流式输出出错：{type(exc).__name__}: {exc}")
         return 1
 
-    # ---- 能力 3：结构化输出（第 4 步意图识别的地基） ----
+    # ---- 能力 3：结构化输出（意图识别与业务节点的协议基础） ----
     print("== 3. 结构化输出 with_structured_output ==")
     test_input = "我感觉我每次跟女生说话都紧张，说出口就后悔，怎么办？"
     try:

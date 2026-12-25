@@ -1,6 +1,6 @@
 """LangGraph 图（Graph）的组装。
 
-第 6 步：问题解决分支升级为"判断 -> 带工具生成 -> 工具循环"：
+问题解决分支采用"判断 -> 带工具生成 -> 工具循环"工作流：
 
     START -> intent --(条件边: 意图路由)--> explore_guide    -> END
                                      |-> emotional_sharing -> END

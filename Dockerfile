@@ -1,4 +1,4 @@
-# 构建阶段按锁文件安装 Python 运行依赖。
+# 依赖构建阶段：基于 uv.lock 锁定安装运行时依赖，避免构建层漂移。
 ARG PYTHON_IMAGE=python:3.12-slim-bookworm
 FROM ghcr.io/astral-sh/uv:0.13.10 AS uv
 
@@ -10,8 +10,11 @@ COPY --from=uv /uv /usr/local/bin/uv
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project --no-cache
 
-# 运行阶段保留虚拟环境、后端源码和本地知识维护所需的文件。
+# 运行时镜像阶段：仅拷贝虚拟环境、后端源码、MCP 服务、内置知识库与运维脚本，以非 root 用户隔离运行。
 FROM ${PYTHON_IMAGE} AS runtime
+LABEL org.opencontainers.image.title="TalkMate Backend" \
+      org.opencontainers.image.description="FastAPI + LangGraph AI 沟通教练与面试准备后端服务" \
+      org.opencontainers.image.licenses="MIT"
 WORKDIR /app
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \

@@ -16,7 +16,7 @@ from app.core.llm import get_llm, without_thinking_for_simple_request
 from app.memory.store import MemoryConflict, MemoryKind, MemoryRecord, MemoryStatus
 
 
-# 主题词收紧到 16 字：主题检索按用户再次明示的字面匹配（步骤 16 设计），
+# 主题词收紧到 16 字：主题检索按用户再次提及的短主题词匹配，
 # 句子式长主题（如"当众发言前把要点精简成三句"）会使用户无法再次命中。
 Topic = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=16, pattern=r"^[^\x00]+$")]
 MemoryText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600, pattern=r"^[^\x00]+$")]

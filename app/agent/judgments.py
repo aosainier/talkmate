@@ -4,8 +4,8 @@
 意图路由解决了"走哪条工作流"，工作流内部还有自己的决策：
 - 情绪倾诉：用户此刻需要纯共情，还是共情+轻建议？（REQ-01 不强行给方案）。
 
-问题解决轮的"信息是否充分"判断已并入意图识别的同一次结构化调用
-（性能任务 2b，见 intent.IntentResult.answerable），本模块不再单独承担。
+问题解决轮的“信息是否充分”判断已并入意图识别的同一次结构化调用
+（见 intent.IntentResult.answerable），本模块不再单独承担。
 """
 
 from typing import Literal

@@ -9,7 +9,7 @@
 
 为什么用 ChatOpenAI 一个类通吃：
 DeepSeek 和 OpenAI 都提供 OpenAI 兼容接口，只需不同的 base_url + model，
-不需要为每家供应商写适配代码。这也是第一版坚持"单模型 + 兼容接口"的原因。
+不需要为每家供应商写适配代码。切换供应商仅需修改 .env 配置，业务代码零改动。
 """
 
 import logging
