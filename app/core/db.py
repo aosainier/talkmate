@@ -1,5 +1,6 @@
 """管理 PostgreSQL 连接，初始化知识库、会话、个人记忆和公共案例等业务表。"""
 
+import logging
 import sys
 import threading
 from collections.abc import Iterator
@@ -7,16 +8,22 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 import psycopg
+from psycopg import sql
+from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from app.core.config import get_settings
+from app.rag.bm25 import build_bm25_index_fields
+
+logger = logging.getLogger(__name__)
+_PGVECTOR_WARNED = False
 
 
 # 串行化 TalkMate 的建表和旧表升级，避免并发初始化同时修改表结构。
 _SCHEMA_LOCK = 4_841_097_685_522_120_014
 
-# 进程级连接池单例（性能任务 3）：一轮聊天原本要 5~8 次短连接握手（每次数百 ms），
-# 改为进程内复用池连接。懒创建，首次使用时才连库。
+# 进程级连接池单例：一轮聊天复用池连接以降低短连接握手开销。
+# 懒创建，首次使用时才连库。
 _POOL: ConnectionPool | None = None
 _POOL_LOCK = threading.Lock()
 
@@ -110,7 +117,7 @@ def connection_scope() -> Iterator[None]:
 
 
 def init_db() -> None:
-    """创建项目表，保留从步骤 8 升级时的旧知识片段表。"""
+    """创建项目表，并兼容旧版知识片段表的平滑升级。"""
     with get_connection() as connection:
         connection.execute("SELECT pg_advisory_xact_lock(%s)", (_SCHEMA_LOCK,))
         legacy_table = connection.execute(
@@ -124,7 +131,7 @@ def init_db() -> None:
         ).fetchone()
         if legacy_table and legacy_table[0]:
             connection.execute("ALTER TABLE knowledge_chunks RENAME TO knowledge_chunks_step8")
-        # 二阶段验收后清理：旧结构备份表不再需要（种子数据已在新表重建）。
+        # 种子数据已迁至新表结构，清理历史备份表。
         connection.execute("DROP TABLE IF EXISTS knowledge_chunks_step8")
 
         connection.execute(
@@ -180,6 +187,20 @@ def init_db() -> None:
             "CREATE INDEX IF NOT EXISTS knowledge_chunks_parent_section ON knowledge_chunks (parent_section_id)"
             " WHERE parent_section_id IS NOT NULL"
         )
+        connection.execute(
+            "ALTER TABLE knowledge_chunks ADD COLUMN IF NOT EXISTS search_tsv TSVECTOR"
+        )
+        connection.execute(
+            "ALTER TABLE knowledge_chunks ADD COLUMN IF NOT EXISTS bm25_tf JSONB"
+        )
+        connection.execute(
+            "ALTER TABLE knowledge_chunks ADD COLUMN IF NOT EXISTS bm25_dl INTEGER"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS knowledge_chunks_search_tsv_gin ON knowledge_chunks USING gin (search_tsv)"
+        )
+        _backfill_knowledge_bm25(connection)
+        _init_pgvector_schema(connection)
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS knowledge_gaps (
@@ -289,6 +310,9 @@ def init_db() -> None:
             CREATE UNIQUE INDEX IF NOT EXISTS chat_messages_stream_turn
             ON chat_messages (thread_id, stream_turn_id) WHERE stream_turn_id IS NOT NULL
             """
+        )
+        connection.execute(
+            "ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS citations JSONB"
         )
         connection.execute(
             """
@@ -473,6 +497,197 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS simulations_user_created_at
             ON simulations (user_id, created_at DESC)
             """
+        )
+        # 面试准备：简历解析存档与岗位匹配/代码仓深挖分析报告。
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS interview_resumes (
+                id UUID PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                filename TEXT NOT NULL,
+                file_type TEXT NOT NULL CHECK (file_type IN ('pdf', 'docx')),
+                raw_text TEXT NOT NULL,
+                parsed JSONB NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS interview_resumes_user_created
+            ON interview_resumes (user_id, created_at DESC)
+            """
+        )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS interview_prep_reports (
+                id UUID PRIMARY KEY,
+                user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                resume_id UUID REFERENCES interview_resumes(id) ON DELETE SET NULL,
+                kind TEXT NOT NULL CHECK (kind IN ('jd_match', 'repo_deep_dive')),
+                title TEXT NOT NULL,
+                input_payload JSONB NOT NULL,
+                result JSONB NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS interview_prep_reports_user_kind_created
+            ON interview_prep_reports (user_id, kind, created_at DESC)
+            """
+        )
+
+
+def pgvector_extension_schema(connection: psycopg.Connection) -> str | None:
+    """查询当前数据库已启用 pgvector 扩展所在的 schema 名称；未启用或为测试桩时返回 None。"""
+    try:
+        row = connection.execute(
+            """
+            SELECT n.nspname
+            FROM pg_extension e
+            JOIN pg_namespace n ON n.oid = e.extnamespace
+            WHERE e.extname = 'vector'
+            """
+        ).fetchone()
+    except Exception:
+        return None
+    if isinstance(row, tuple) and len(row) == 1 and isinstance(row[0], str) and row[0]:
+        return row[0]
+    return None
+
+
+def _ensure_pgvector(connection: psycopg.Connection) -> str | None:
+    """启用 pgvector 扩展（固定安装在 public schema，避免临时测试 schema 销毁时级联卸载）。"""
+    global _PGVECTOR_WARNED
+    existing = pgvector_extension_schema(connection)
+    if existing is not None:
+        return existing
+    try:
+        avail = connection.execute(
+            "SELECT EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'vector')"
+        ).fetchone()
+    except Exception:
+        return None
+    if not (isinstance(avail, tuple) and len(avail) == 1 and avail[0] is True):
+        if not _PGVECTOR_WARNED:
+            _PGVECTOR_WARNED = True
+            logger.info("当前 PostgreSQL 实例未安装 pgvector 扩展，向量召回将自动回退至游标检索模式。")
+        return None
+    try:
+        with connection.transaction():
+            connection.execute("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public")
+    except psycopg.Error:
+        if not _PGVECTOR_WARNED:
+            _PGVECTOR_WARNED = True
+            logger.warning("无法启用 pgvector 扩展，向量召回回退至游标检索模式。")
+        return pgvector_extension_schema(connection)
+    return pgvector_extension_schema(connection)
+
+
+def _init_pgvector_schema(connection: psycopg.Connection) -> None:
+    """为 knowledge_chunks 增加 vector(1024) 列、JSONB 自动同步触发器及 HNSW 索引。"""
+    vec_schema = _ensure_pgvector(connection)
+    if vec_schema is None:
+        return
+    schema_id = sql.Identifier(vec_schema)
+    connection.execute(
+        sql.SQL("ALTER TABLE knowledge_chunks ADD COLUMN IF NOT EXISTS embedding_vec {}.vector(1024)").format(
+            schema_id
+        )
+    )
+    connection.execute(
+        sql.SQL(
+            """
+            CREATE OR REPLACE FUNCTION sync_knowledge_chunk_embedding_vec()
+            RETURNS trigger AS $$
+            BEGIN
+                IF (
+                    TG_OP = 'INSERT' AND NEW.embedding_vec IS NULL
+                ) OR (
+                    TG_OP = 'UPDATE'
+                    AND NEW.embedding IS DISTINCT FROM OLD.embedding
+                    AND NEW.embedding_vec IS NOT DISTINCT FROM OLD.embedding_vec
+                ) THEN
+                    IF NEW.dim = 1024
+                       AND jsonb_typeof(NEW.embedding) = 'array'
+                       AND jsonb_array_length(NEW.embedding) = 1024 THEN
+                        BEGIN
+                            NEW.embedding_vec := (NEW.embedding::text)::{schema}.vector(1024);
+                        EXCEPTION WHEN OTHERS THEN
+                            NEW.embedding_vec := NULL;
+                        END;
+                    ELSE
+                        NEW.embedding_vec := NULL;
+                    END IF;
+                END IF;
+                RETURN NEW;
+            END;
+            $$ LANGUAGE plpgsql
+            """
+        ).format(schema=schema_id)
+    )
+    connection.execute(
+        "DROP TRIGGER IF EXISTS trg_sync_knowledge_chunk_embedding_vec ON knowledge_chunks"
+    )
+    connection.execute(
+        """
+        CREATE TRIGGER trg_sync_knowledge_chunk_embedding_vec
+        BEFORE INSERT OR UPDATE ON knowledge_chunks
+        FOR EACH ROW EXECUTE FUNCTION sync_knowledge_chunk_embedding_vec()
+        """
+    )
+    connection.execute(
+        sql.SQL(
+            """
+            UPDATE knowledge_chunks
+            SET embedding_vec = (embedding::text)::{schema}.vector(1024)
+            WHERE embedding_vec IS NULL
+              AND dim = 1024
+              AND jsonb_typeof(embedding) = 'array'
+              AND jsonb_array_length(embedding) = 1024
+            """
+        ).format(schema=schema_id)
+    )
+    connection.execute(
+        sql.SQL(
+            """
+            CREATE INDEX IF NOT EXISTS knowledge_chunks_embedding_hnsw
+            ON knowledge_chunks
+            USING hnsw (embedding_vec {schema}.vector_cosine_ops)
+            WITH (m = 16, ef_construction = 64)
+            """
+        ).format(schema=schema_id)
+    )
+
+
+def _backfill_knowledge_bm25(connection: psycopg.Connection) -> None:
+    """为升级前的历史知识子块补齐 BM25 词频与倒排索引字段。"""
+    missing = connection.execute(
+        """
+        SELECT c.id, d.title, d.category, c.content
+        FROM knowledge_chunks c
+        JOIN knowledge_documents d ON c.document_pk = d.id
+        WHERE c.bm25_tf IS NULL
+        """
+    ).fetchall()
+    if not missing:
+        return
+    updates = []
+    for chunk_id, title, category, content in missing:
+        tsv_text, tf_map, doc_len = build_bm25_index_fields(title, category, content)
+        updates.append((tsv_text, Jsonb(tf_map), doc_len, chunk_id))
+    with connection.cursor() as cursor:
+        cursor.executemany(
+            """
+            UPDATE knowledge_chunks
+            SET search_tsv = to_tsvector('simple', %s),
+                bm25_tf = %s,
+                bm25_dl = %s
+            WHERE id = %s
+            """,
+            updates,
         )
 
 

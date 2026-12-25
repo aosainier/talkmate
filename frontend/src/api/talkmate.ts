@@ -19,9 +19,20 @@ export interface HealthStatus {
 
 export type MessageRole = 'user' | 'assistant'
 
+export interface KnowledgeCitation {
+  parent_id: number | string
+  doc_id: string
+  title: string
+  category?: string | null
+  section_heading?: string | null
+  snippet?: string
+  score?: number | null
+}
+
 export interface Message {
   role: MessageRole
   content: string
+  citations?: KnowledgeCitation[]
 }
 
 export interface ChatMessage extends Message {
@@ -113,6 +124,7 @@ export interface ChatResult {
   next_action?: string | null
   review?: Review | null
   memory_candidate?: MemoryCandidatePayload | null
+  citations?: KnowledgeCitation[] | null
   can_regenerate?: boolean
 }
 
@@ -120,6 +132,7 @@ export interface ChatStreamDone {
   intent?: string | null
   review?: Review | null
   memory_candidate?: MemoryCandidatePayload | null
+  citations?: KnowledgeCitation[] | null
   can_regenerate?: boolean
 }
 
@@ -129,6 +142,113 @@ export interface ChatStreamOptions {
   signal?: AbortSignal
   turnId?: string
   regenerate?: boolean
+}
+
+export interface EducationItem {
+  school: string
+  degree?: string
+  major?: string
+  period?: string
+  highlights?: string[]
+}
+
+export interface ProjectItem {
+  name: string
+  role?: string
+  period?: string
+  tech_stack?: string[]
+  summary?: string
+  highlights?: string[]
+}
+
+export interface ParsedResume {
+  candidate_summary?: string
+  target_role?: string | null
+  years_of_experience?: string | null
+  education?: EducationItem[]
+  skills?: string[]
+  projects?: ProjectItem[]
+  work_experience?: string[]
+}
+
+export interface ResumeSummary {
+  id: string
+  filename: string
+  file_type: 'pdf' | 'docx'
+  candidate_summary?: string
+  target_role?: string | null
+  skills_count: number
+  projects_count: number
+  created_at: string
+}
+
+export interface ResumeRecord {
+  id: string
+  filename: string
+  file_type: 'pdf' | 'docx'
+  parsed: ParsedResume
+  created_at: string
+}
+
+export interface InterviewOutlineTopic {
+  category: string
+  topic: string
+  focus_points: string[]
+  sample_questions: string[]
+}
+
+export interface JobMatchAnalysis {
+  match_score: number
+  match_summary: string
+  strengths: string[]
+  skill_gaps: string[]
+  interview_outline: InterviewOutlineTopic[]
+}
+
+export interface RepoDeepDiveQuestion {
+  question: string
+  category: string
+  evidence_files: string[]
+  rationale: string
+  expected_points: string[]
+}
+
+export interface RepoDeepDiveResult {
+  repo_full_name: string
+  repo_url: string
+  default_branch: string
+  description?: string
+  primary_language?: string | null
+  topics?: string[]
+  directory_tree?: string[]
+  architecture_summary: string
+  detected_patterns: string[]
+  questions: RepoDeepDiveQuestion[]
+}
+
+export type PrepReportKind = 'jd_match' | 'repo_deep_dive'
+
+export interface PrepReportRecord<T = JobMatchAnalysis | RepoDeepDiveResult> {
+  id: string
+  resume_id?: string | null
+  kind: PrepReportKind
+  title: string
+  input_payload: Record<string, unknown>
+  result: T
+  created_at: string
+}
+
+export interface JobMatchPayload {
+  resume_id: string
+  jd_text: string
+  target_position?: string
+  repo_report_id?: string | null
+}
+
+export interface RepoDeepDivePayload {
+  repo_url: string
+  resume_id?: string | null
+  jd_text?: string | null
 }
 
 export interface ApiError extends Error {
@@ -189,6 +309,8 @@ async function request<T>(method: Method, url: string, options: RequestOptions =
 
 const threadPath = (threadId: string): string => '/api/chat/' + encodeURIComponent(threadId)
 const memoryPath = (memoryId: string): string => '/api/memory/' + encodeURIComponent(memoryId)
+const resumePath = (resumeId: string): string => '/api/interview/resumes/' + encodeURIComponent(resumeId)
+const reportPath = (reportId: string): string => '/api/interview/reports/' + encodeURIComponent(reportId)
 
 async function chatStream(
   threadId: string,
@@ -338,5 +460,45 @@ export const talkmate = {
     request<MemoryReviewResponse>('post', memoryPath(memoryId) + '/' + action, {
       data: { revision, topic, observation, reason },
       signal,
+    }),
+  uploadResume: (file: File, options?: RequestOptions) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return request<ResumeRecord>('post', '/api/interview/resumes/upload', {
+      data: formData,
+      timeout: 120_000,
+      ...options,
+    })
+  },
+  resumes: (options?: RequestOptions) => request<ResumeSummary[]>('get', '/api/interview/resumes', options),
+  resume: (resumeId: string, options?: RequestOptions) =>
+    request<ResumeRecord>('get', resumePath(resumeId), options),
+  deleteResume: (resumeId: string, { signal }: { signal?: AbortSignal } = {}) =>
+    request<void>('delete', resumePath(resumeId), {
+      signal,
+      validateStatus: (status) => status === 204,
+    }),
+  matchJob: (payload: JobMatchPayload, options?: RequestOptions) =>
+    request<PrepReportRecord<JobMatchAnalysis>>('post', '/api/interview/match', {
+      data: payload,
+      timeout: 120_000,
+      ...options,
+    }),
+  analyzeRepo: (payload: RepoDeepDivePayload, options?: RequestOptions) =>
+    request<PrepReportRecord<RepoDeepDiveResult>>('post', '/api/interview/repo-dive', {
+      data: payload,
+      timeout: 120_000,
+      ...options,
+    }),
+  interviewReports: (kind?: PrepReportKind, options?: RequestOptions) =>
+    request<PrepReportRecord[]>(
+      'get',
+      kind ? `/api/interview/reports?kind=${encodeURIComponent(kind)}` : '/api/interview/reports',
+      options
+    ),
+  deleteInterviewReport: (reportId: string, { signal }: { signal?: AbortSignal } = {}) =>
+    request<void>('delete', reportPath(reportId), {
+      signal,
+      validateStatus: (status) => status === 204,
     }),
 }

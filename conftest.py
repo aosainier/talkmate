@@ -61,12 +61,15 @@ def reset_rate_limiters():
     """每个用例前重置内存限流窗口，避免用例间互相触发 429。"""
     from app.api import auth as auth_api
     from app.api import chat as chat_api
+    from app.api import interview as interview_api
 
     auth_api._attempts.clear()
     chat_api._chat_attempts.clear()
+    interview_api._interview_attempts.clear()
     yield
     auth_api._attempts.clear()
     chat_api._chat_attempts.clear()
+    interview_api._interview_attempts.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -88,6 +91,12 @@ def fake_embedder(monkeypatch):
     monkeypatch.setattr("app.rag.supplements.get_embedder", lambda: fake)
     monkeypatch.setattr("scripts.ingest_knowledge.get_embedder", lambda: fake)
     return fake
+
+
+@pytest.fixture(autouse=True)
+def isolate_reranker(monkeypatch):
+    """离线测试默认关闭本地 ONNX 模型加载，专测重排序的用例可注入 FakeReranker。"""
+    monkeypatch.setattr("app.rag.reranker.get_reranker", lambda: None)
 
 
 @pytest.fixture(autouse=True)
@@ -205,9 +214,10 @@ def fresh_schema_db(local_db_connection, monkeypatch):
 
 @pytest.fixture
 def chat_db(isolated_db, monkeypatch):
-    """接通聊天和记忆存储的真实 PostgreSQL 测试事务。"""
+    """接通聊天、记忆与面试准备存储的真实 PostgreSQL 测试事务。"""
     monkeypatch.setattr("app.chat.store.get_connection", isolated_db)
     monkeypatch.setattr("app.memory.store.get_connection", isolated_db)
+    monkeypatch.setattr("app.interview.store.get_connection", isolated_db)
     return isolated_db
 
 
@@ -311,6 +321,10 @@ def make_fake_llm(monkeypatch):
         monkeypatch.setattr("app.agent.scoring.get_llm", lambda: fake)
         monkeypatch.setattr("app.agent.simulation.get_llm", lambda: fake)
         monkeypatch.setattr("app.agent.coaching.get_llm", lambda: fake)
+        monkeypatch.setattr("app.rag.query_rewrite.get_llm", lambda: fake)
+        monkeypatch.setattr("app.interview.resume_parser.get_llm", lambda: fake)
+        monkeypatch.setattr("app.interview.jd_matcher.get_llm", lambda: fake)
+        monkeypatch.setattr("app.interview.github_analyzer.get_llm", lambda: fake)
         return fake
 
     return _make

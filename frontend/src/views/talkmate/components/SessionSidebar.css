@@ -65,6 +65,36 @@
   margin-left: auto;
 }
 
+.tm-mode-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 12px;
+  border: 1px solid var(--tm-border);
+  border-radius: 11px;
+  background: var(--tm-surface-subtle);
+}
+
+.tm-mode-switch button {
+  min-height: 36px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--tm-muted);
+  font-size: 14px;
+  font-weight: 500;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.tm-mode-switch button[aria-selected="true"] {
+  background: var(--tm-surface);
+  color: var(--tm-ink);
+  font-weight: 650;
+  box-shadow: var(--tm-shadow-sm);
+}
+
 .tm-new {
   display: flex;
   align-items: center;

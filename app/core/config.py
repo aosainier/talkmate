@@ -19,7 +19,7 @@ class Settings(BaseSettings):
         env_file=".env", env_file_encoding="utf-8", extra="ignore"
     )
 
-    # ---- LLM 供应商（第一版单模型，预留切换） ----
+    # ---- LLM 供应商配置（基于 OpenAI 兼容协议统一接入，切换供应商仅需修改 .env） ----
     llm_provider: Literal["deepseek"] | Literal["openai"] = "deepseek"
 
     # SecretStr: 密钥类型。直接 print(settings) 时显示为 **********，防止日志泄露
@@ -42,6 +42,27 @@ class Settings(BaseSettings):
     embedding_model: str = "text-embedding-v3"
     tavily_api_key: SecretStr = SecretStr("")
     tool_backend: Literal["internal", "mcp"] = "internal"
+
+    # ---- RAG 检索升级配置（双路混合召回 + RRF + Query Rewrite + BGE-Reranker） ----
+    rag_retrieval_mode: Literal["vector", "hybrid", "hybrid_rerank"] = "hybrid_rerank"
+    rag_query_rewrite_enabled: bool = True
+    rag_rrf_k: int = 60
+    rag_recall_top_k: int = 16
+    rag_rerank_provider: Literal["local_bge", "api", "none"] = "local_bge"
+    rag_rerank_model: str = "BAAI/bge-reranker-v2-m3-int8"
+    rag_rerank_cache_dir: str = ""
+    rag_rerank_local_files_only: bool = False
+    rag_rerank_api_url: str = ""
+    rag_rerank_api_key: SecretStr = SecretStr("")
+
+    # ---- GitHub 公开代码仓解析配置 ----
+    github_api_token: SecretStr = SecretStr("")
+    github_timeout_seconds: float = 15.0
+    github_use_system_proxy: bool = True
+
+    # ---- 面试准备接口按用户限流配置 ----
+    interview_rate_limit_window_seconds: int = 60
+    interview_rate_limit_max_requests: int = 20
 
     # PostgreSQL 连接串可能包含密码，只有实际连接时才解包。
     database_url: SecretStr = SecretStr("")

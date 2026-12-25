@@ -1,5 +1,6 @@
 """提供聊天和历史接口，以已提交的会话消息恢复多轮对话。"""
 
+import inspect
 import json
 import logging
 from collections import OrderedDict
@@ -13,7 +14,7 @@ from uuid import UUID, uuid4
 
 import anyio
 from fastapi import APIRouter, HTTPException, Path, Query, Response
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
@@ -142,6 +143,16 @@ class StreamChatRequest(ChatRequest):
     regenerate: bool = False
 
 
+class CitationItem(BaseModel):
+    parent_id: int | str
+    doc_id: str
+    title: str
+    category: str | None = None
+    section_heading: str | None = None
+    snippet: str = ""
+    score: float | None = None
+
+
 class ChatResponse(BaseModel):
     reply: str
     thread_id: str
@@ -152,11 +163,13 @@ class ChatResponse(BaseModel):
     analysis: dict | None = None  # 沟通表现分析（REQ-04），已存档时附带 id 与 created_at
     score: dict | None = None  # 沟通评分（REQ-05），已存档时附带 id 与 created_at
     simulation: dict | None = None  # 模拟练习事件（REQ-06：started/mode_switched/finished）
+    citations: list[CitationItem] | None = None  # 本轮知识检索命中的父块引用溯源
 
 
 class HistoryMessage(BaseModel):
     role: str  # "user" / "assistant"
     content: str
+    citations: list[CitationItem] | None = None
 
 
 class HistoryResponse(BaseModel):
@@ -200,7 +213,7 @@ def _translate_storage_errors():
 
 
 def _prepare_chat(req: ChatRequest, user_id: str):
-    # 读阶段共享一次池连接获取（性能任务 3）：历史/记忆/摘要/轨迹/进行中练习
+    # 读阶段共享一次池连接获取：历史/记忆/摘要/轨迹/进行中练习
     # 在 connection_scope 内复用同一条连接，数据库不可用时逐查询自行降级。
     observations = []
     score_history = []
@@ -301,22 +314,59 @@ def _may_rerun_graph(result: dict) -> bool:
     )
 
 
+def _extract_turn_citations(messages: list) -> list[dict]:
+    """从本轮图的 ToolMessage.artifact 提取最终命中的知识库父块引用，按排名去重。"""
+    collected: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    turn_tool_batches: list[list[dict]] = []
+    for msg in reversed(messages):
+        if isinstance(msg, HumanMessage):
+            break
+        if (
+            isinstance(msg, ToolMessage)
+            and msg.name == "query_communication_knowledge"
+            and isinstance(msg.artifact, dict)
+        ):
+            items = msg.artifact.get("citations")
+            if isinstance(items, list) and items:
+                turn_tool_batches.append(items)
+
+    for batch in reversed(turn_tool_batches):
+        for item in batch:
+            if not isinstance(item, dict):
+                continue
+            doc_id = str(item.get("doc_id") or "")
+            parent_id = item.get("parent_id")
+            title = str(item.get("title") or "")
+            if not title or parent_id is None:
+                continue
+            key = (doc_id, str(parent_id))
+            if key in seen:
+                continue
+            seen.add(key)
+            collected.append(item)
+    return collected
+
+
 def _finish_chat(req, user_id, snapshot, result, reply, pending_material, previous=None) -> ChatResponse:
     material_key = (req.thread_id, user_id)
     intent = result.get("intent")
+    citations = _extract_turn_citations(result.get("messages") or [])
     # 聊天分析入口可能包含用户粘贴的外部对话，暂不写入普通会话记录。
     new_revision = snapshot.revision
     if intent != INTENT_CHAT_ANALYSIS:
         if pending_material is not None:
             _save_analysis_material(material_key, pending_material)
         with _translate_storage_errors():
-            options = {}
+            options: dict = {}
+            if citations and "citations" in inspect.signature(append_turn).parameters:
+                options["citations"] = citations
             if isinstance(req, StreamChatRequest):
-                options = {
+                options.update({
                     "stream_turn_id": req.turn_id,
                     "stream_replaceable": _may_rerun_graph(result),
                     "replace_assistant_id": previous,
-                }
+                })
             new_revision = append_turn(req.thread_id, user_id, snapshot.revision, req.message, reply, **options)
     elif result.get("next_action") == "analysis_need_background":
         # 追问背景：暂存当轮用户消息（可能含粘贴原文），供下一轮有限分析使用
@@ -353,6 +403,7 @@ def _finish_chat(req, user_id, snapshot, result, reply, pending_material, previo
         analysis=analysis_payload,
         score=score_payload,
         simulation=simulation_payload,
+        citations=[CitationItem(**item) for item in citations] if citations else None,
     )
 
 
@@ -457,7 +508,7 @@ async def chat_stream(req: StreamChatRequest, account: RequiredAccount) -> Strea
                         await run_in_threadpool(
                             append_turn, req.thread_id, user_id, snapshot.revision, req.message, reply,
                             stream_turn_id=req.turn_id, replace_assistant_id=previous.assistant_id,
-                            replace_legacy=previous.legacy,
+                            replace_legacy=previous.legacy, update_citations=False,
                         )
                 yield _chat_event("done", {
                     "intent": INTENT_CHAT_ANALYSIS if private is not None else None,
@@ -505,12 +556,18 @@ async def chat_stream(req: StreamChatRequest, account: RequiredAccount) -> Strea
             if saved.intent == INTENT_CHAT_ANALYSIS:
                 _remember_private_reply(material_key, req, snapshot.revision, reply)
             committed = True
-            yield _chat_event("done", {
+            done_payload: dict = {
                 "intent": saved.intent,
                 "review": saved.review,
                 "memory_candidate": saved.memory_candidate,
                 "can_regenerate": True,
-            })
+            }
+            if saved.citations:
+                done_payload["citations"] = [
+                    item.model_dump(mode="json") if hasattr(item, "model_dump") else item
+                    for item in saved.citations
+                ]
+            yield _chat_event("done", done_payload)
         except HTTPException as exc:
             yield _chat_event("error", {"detail": exc.detail})
         except Exception as exc:
@@ -612,7 +669,7 @@ def _archive_review(req: ChatRequest, user_id: str, revision: int, review: dict)
 def _auto_extract_memory(
     req: ChatRequest, user_id: str, revision: int, review: dict, history
 ) -> dict | None:
-    """复盘后自动提取 Memory 候选（REQ-08；触发点见交接文档决策记录第 2 条）。
+    """复盘后自动提取 Memory 候选（REQ-08）。
 
     两条护栏：
     - 情绪倾诉为主的会话不提取（复盘结果 primarily_emotional）；
@@ -683,7 +740,14 @@ def history(
         snapshot = read_history(thread_id, account.user_id, limit=None, require_existing=True)
     return HistoryResponse(
         thread_id=thread_id,
-        messages=[HistoryMessage(role=message.role, content=message.content) for message in snapshot.messages],
+        messages=[
+            HistoryMessage(
+                role=message.role,
+                content=message.content,
+                citations=[CitationItem(**item) for item in message.citations] if message.citations else None,
+            )
+            for message in snapshot.messages
+        ],
         regenerate_turn_id=snapshot.regenerate_turn_id,
     )
 

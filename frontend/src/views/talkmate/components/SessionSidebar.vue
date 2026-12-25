@@ -16,6 +16,27 @@
       </button>
     </div>
 
+    <div class="tm-mode-switch" role="tablist" aria-label="工作区模式">
+      <button
+        type="button"
+        role="tab"
+        :aria-selected="mode === 'chat'"
+        :disabled="navigationLocked"
+        @click="emit('switch-mode', 'chat')"
+      >
+        对话教练
+      </button>
+      <button
+        type="button"
+        role="tab"
+        :aria-selected="mode === 'interview'"
+        :disabled="navigationLocked"
+        @click="emit('switch-mode', 'interview')"
+      >
+        面试准备
+      </button>
+    </div>
+
     <button class="tm-new" type="button" :disabled="navigationLocked" @click="emit('start')">
       <Plus aria-hidden="true" />
       <span>新建会话</span>
@@ -107,6 +128,7 @@ import { shortDate, type WorkspaceSession } from '../../../composables/useWorksp
 defineProps<{
   sessions: WorkspaceSession[]
   activeId: string
+  mode: 'chat' | 'interview'
   username: string
   theme: ThemeMode
   locked: boolean
@@ -118,6 +140,7 @@ const emit = defineEmits<{
   start: []
   select: [id: string]
   remove: [id: string]
+  'switch-mode': [mode: 'chat' | 'interview']
   logout: []
   'toggle-theme': []
 }>()
