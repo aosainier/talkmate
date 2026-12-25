@@ -92,6 +92,7 @@ def test_memory_routes_scope_reads_and_writes_to_the_cookie_account(account_clie
     monkeypatch.setattr(store, "create_proposal", create_proposal)
     monkeypatch.setattr(store, "get_memory", get_memory)
     monkeypatch.setattr(store, "apply_review", apply_review)
+    monkeypatch.setattr(store, "supersede_conflicting_memories", lambda *_: [])
     monkeypatch.setattr(store, "delete_memory", delete_memory)
     monkeypatch.setattr(store, "list_confirmed_memories", lambda user: [
         record for (owner, _), record in records.items() if owner == user and record.status == "confirmed"

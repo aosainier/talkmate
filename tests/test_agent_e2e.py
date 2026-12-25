@@ -112,7 +112,8 @@ def test_analysis_scoring_and_simulation_archives_feed_growth(chat_db, make_fake
                 AnalysisTurn(subject="talkmate_session", request="trajectory", sufficient=True),
             ],
             ChatScore: ChatScore(items=[DimensionScore(
-                dimension="表达清晰度", score=4, evidence="主动提出讨论目的", comment="方向清楚",
+                dimension="表达清晰度", score=4, evidence="主动提出讨论目的",
+                quote="我先说明今天的讨论目的", comment="方向清楚",
             )]),
             SimulationPlan: SimulationPlan(
                 scenario=scenario, persona="同事", goal="说明会议目标", opening_line="今天主要聊什么？",

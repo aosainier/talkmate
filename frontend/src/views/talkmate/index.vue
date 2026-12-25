@@ -53,10 +53,19 @@
         :repo-reports="prep.repoReports.value"
         :current-match-report="prep.currentMatchReport.value"
         :current-repo-report="prep.currentRepoReport.value"
+        :sessions="prep.sessions.value"
+        :current-session="prep.currentSession.value"
+        :mistakes="prep.mistakes.value"
+        :growth="prep.growth.value"
+        :updating-mistake-id="prep.updatingMistakeId.value"
         :loading="prep.loading.value"
         :uploading="prep.uploading.value"
         :matching="prep.matching.value"
         :analyzing-repo="prep.analyzingRepo.value"
+        :creating-session="prep.creatingSession.value"
+        :submitting-answer="prep.submittingAnswer.value"
+        :switching-mode="prep.switchingMode.value"
+        :finishing-session="prep.finishingSession.value"
         :error="prep.error.value"
         :notice="prep.notice.value"
         @refresh="prep.loadPrepData(true)"
@@ -66,6 +75,14 @@
         @match-job="prep.runJobMatch"
         @analyze-repo="prep.runRepoDive"
         @delete-report="prep.removeReport"
+        @create-session="prep.startMockInterview"
+        @select-session="prep.selectSession"
+        @delete-session="prep.removeSession"
+        @submit-answer="prep.submitAnswer"
+        @switch-mode="prep.switchMode"
+        @finish-session="prep.finishSession"
+        @review-mistake="prep.reviewMistake"
+        @delete-mistake="prep.removeMistake"
         @practice="practiceInChat"
       />
       <div v-else class="tm-stage" :class="{ 'is-welcome': showWelcome }">
@@ -110,6 +127,8 @@
       @open-memory="openMemory"
       @decide="decideMemory"
       @edit="startMemoryEdit"
+      @edit-memory="startConfirmedMemoryEdit"
+      @delete-memory="removeMemory"
       @generate-review="send('帮我复盘这次聊天。')"
       @propose-memory="proposeMemory"
     />
@@ -117,7 +136,7 @@
       ref="memoryDialog"
       :tool-error="toolError"
       :locked="locked"
-      @save="decideMemory('modify', $event)"
+      @save="saveMemoryEdit"
     />
   </div>
 </template>
@@ -182,6 +201,9 @@ const {
   openMemory,
   proposeMemory,
   startMemoryEdit,
+  startConfirmedMemoryEdit,
+  saveMemoryEdit,
+  removeMemory,
   decideMemory,
   resetMemory,
 } = memory

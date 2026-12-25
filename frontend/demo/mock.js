@@ -116,7 +116,7 @@ function createReview(scene) {
 }
 
 function addMemory(scene, status = 'candidate') {
-  const memory = { id: ++serial, revision: 1, status, topic: scene.topic, observation: scene.observation }
+  const memory = { id: ++serial, revision: 1, status, topic: scene.topic, observation: scene.observation, decay_weight: 1.0 }
   memories.set(memory.id, memory)
   return memory
 }
@@ -220,14 +220,50 @@ export const talkmate = {
     const previous = memories.get(id)
     if (revision !== previous.revision) throw new Error('这条记忆已更新，请刷新会话。')
     const status = { confirm: 'confirmed', reject: 'rejected', modify: 'candidate' }[action]
-    const memory = { ...previous, ...changes, revision: revision + 1, status }
+    const memory = { ...previous, ...changes, revision: revision + 1, status, decay_weight: 1.0 }
     memories.set(id, memory)
+    const superseded_ids = []
+    if (status === 'confirmed') {
+      for (const [otherId, item] of memories.entries()) {
+        if (otherId !== id && item.status === 'confirmed' && item.topic.toLowerCase() === memory.topic.toLowerCase() && item.observation !== memory.observation) {
+          memories.set(otherId, { ...item, status: 'rejected', revision: item.revision + 1 })
+          superseded_ids.push(otherId)
+        }
+      }
+    }
     const prompt = {
-      confirmed: '已加入本页的演示记忆，刷新后重置。',
+      confirmed: superseded_ids.length
+        ? `已加入本页的演示记忆，并自动覆盖 ${superseded_ids.length} 条冲突旧记忆。`
+        : '已加入本页的演示记忆，刷新后重置。',
       rejected: '这条观察不会加入已确认记忆。',
       candidate: '已修改，请核对后再确认。',
     }[status]
-    return { memory, prompt }
+    return { memory, prompt, superseded_ids }
+  },
+
+  updateMemory(id, revision, changes) {
+    const previous = memories.get(id)
+    if (!previous) throw Object.assign(new Error('记忆不存在'), { status: 404 })
+    if (revision !== previous.revision) throw Object.assign(new Error('记忆已更新，请刷新后再编辑。'), { status: 409 })
+    const memory = { ...previous, ...changes, revision: revision + 1, decay_weight: 1.0 }
+    memories.set(id, memory)
+    const superseded_ids = []
+    for (const [otherId, item] of memories.entries()) {
+      if (otherId !== id && item.status === 'confirmed' && item.topic.toLowerCase() === memory.topic.toLowerCase() && item.observation !== memory.observation) {
+        memories.set(otherId, { ...item, status: 'rejected', revision: item.revision + 1 })
+        superseded_ids.push(otherId)
+      }
+    }
+    return {
+      memory,
+      superseded_ids,
+      prompt: superseded_ids.length ? `已更新记忆，并覆盖 ${superseded_ids.length} 条冲突旧记忆。` : '已更新该条演示记忆。',
+    }
+  },
+
+  deleteMemory(id) {
+    memories.delete(id)
+    return { deleted: true }
   },
 
   resumes: () => [...demoResumes.values()].map(toDemoResumeSummary),
@@ -320,6 +356,187 @@ export const talkmate = {
   deleteInterviewReport(id) {
     demoReports.delete(id)
   },
+
+  interviewSessions: () => [...demoInterviewSessions.values()].map(toDemoSessionSummary),
+  interviewSession: (id) => {
+    const found = demoInterviewSessions.get(id)
+    if (!found) throw Object.assign(new Error('模拟面试会话不存在'), { status: 404 })
+    return found
+  },
+  async createInterviewSession({ mode, target_position, jd_text, max_questions = 4, max_followups = 2, token_budget = 12000 }) {
+    await new Promise((resolve) => setTimeout(resolve, 260))
+    const id = 'demo-session-' + ++demoSerial
+    const firstQ = demoModeQuestion(mode, 1)
+    const detail = {
+      id,
+      title: target_position?.trim() || `${demoModeNames[mode]} 模拟面试`,
+      mode,
+      status: 'in_progress',
+      max_questions,
+      max_followups,
+      token_budget,
+      token_used: 420,
+      current_question_index: 1,
+      current_followup_count: 0,
+      overall_score: null,
+      resume_brief: sampleDemoResume.parsed.candidate_summary,
+      jd_brief: `目标考察要求：${jd_text.trim().slice(0, 120)}`,
+      knowledge_snippets: [
+        { doc_id: 'interview-project-deep-dive', title: '项目深挖与架构权衡', category: '面试沟通', snippet: '先交代业务约束，再对比备选方案并说明迁移阈值。' },
+      ],
+      current_question: firstQ,
+      transcript: [
+        {
+          kind: 'question',
+          question_index: 1,
+          mode,
+          topic: firstQ.topic,
+          content: firstQ.question,
+          followup_round: 0,
+        },
+      ],
+      degraded_notes: [],
+      final_report: null,
+      created_at: date(),
+      updated_at: date(),
+    }
+    demoInterviewSessions.set(id, detail)
+    return detail
+  },
+  async submitInterviewAnswer(id, answer) {
+    await new Promise((resolve) => setTimeout(resolve, 260))
+    const session = demoInterviewSessions.get(id)
+    if (!session) throw Object.assign(new Error('模拟面试会话不存在'), { status: 404 })
+    if (session.status === 'completed') throw Object.assign(new Error('本次模拟面试已结束'), { status: 409 })
+
+    const q = session.current_question
+    const nextTokens = session.token_used + 360
+    const canFollowup = session.current_followup_count < session.max_followups && answer.length < 80
+    const budgetHit = nextTokens >= session.token_budget
+    const decision = budgetHit
+      ? 'finish_report'
+      : canFollowup
+        ? 'followup'
+        : session.current_question_index < session.max_questions
+          ? 'next_question'
+          : 'finish_report'
+    const routeReason =
+      decision === 'finish_report'
+        ? budgetHit
+          ? '已达到本次面试 Token 预算上限，自动进入综合复盘'
+          : '已完成全部预设题目，进入综合复盘'
+        : decision === 'followup'
+          ? '回答存在可深挖细节，进入深入追问'
+          : '当前问题考察完成，进入下一题'
+
+    const transcript = [
+      ...session.transcript,
+      { kind: 'answer', question_index: q.question_index, mode: session.mode, topic: q.topic, content: answer, followup_round: session.current_followup_count },
+      {
+        kind: 'evaluation',
+        question_index: q.question_index,
+        mode: session.mode,
+        topic: q.topic,
+        content: canFollowup ? '核心方向正确，建议补充具体的量化指标与异常兜底细节。' : '结构较完整，具备工程权衡意识。',
+        followup_round: session.current_followup_count,
+        evaluation: {
+          depth_score: canFollowup ? 3 : 4,
+          clarity_score: 4,
+          relevance_score: 4,
+          strengths: ['切题清晰'],
+          improvements: ['补充故障边界或性能数据'],
+        },
+        route_decision: decision,
+        route_reason: routeReason,
+      },
+    ]
+
+    let updated
+    if (decision === 'followup') {
+      const nextRound = session.current_followup_count + 1
+      const fq = { ...q, is_followup: true, followup_round: nextRound, question: '如果流量或数据规模再放大十倍，这个方案最先遇到的瓶颈会在哪里？你会怎么演进？' }
+      transcript.push({ kind: 'followup', question_index: fq.question_index, mode: session.mode, topic: fq.topic, content: fq.question, followup_round: nextRound })
+      updated = { ...session, token_used: nextTokens, current_followup_count: nextRound, current_question: fq, transcript, updated_at: date() }
+    } else if (decision === 'next_question') {
+      const nextIdx = session.current_question_index + 1
+      const nq = demoModeQuestion(session.mode, nextIdx)
+      transcript.push({ kind: 'question', question_index: nextIdx, mode: session.mode, topic: nq.topic, content: nq.question, followup_round: 0 })
+      updated = { ...session, token_used: nextTokens, current_question_index: nextIdx, current_followup_count: 0, current_question: nq, transcript, updated_at: date() }
+    } else {
+      const report = demoFinalReport(session.mode)
+      updated = { ...session, token_used: nextTokens, status: 'completed', current_question: null, overall_score: report.overall_score, final_report: report, transcript, updated_at: date() }
+      archiveDemoMistakes(updated)
+    }
+    demoInterviewSessions.set(id, updated)
+    return updated
+  },
+  async switchInterviewMode(id, mode) {
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    const session = demoInterviewSessions.get(id)
+    if (!session) throw Object.assign(new Error('模拟面试会话不存在'), { status: 404 })
+    const nq = demoModeQuestion(mode, session.current_question_index || 1)
+    const updated = {
+      ...session,
+      mode,
+      current_followup_count: 0,
+      current_question: nq,
+      updated_at: date(),
+      transcript: [
+        ...session.transcript,
+        { kind: 'system', question_index: nq.question_index, mode, content: `已切换面试模式为「${demoModeNames[mode]}」，正在生成新题目。`, topic: '', followup_round: 0 },
+        { kind: 'question', question_index: nq.question_index, mode, topic: nq.topic, content: nq.question, followup_round: 0 },
+      ],
+    }
+    demoInterviewSessions.set(id, updated)
+    return updated
+  },
+  async finishInterviewSession(id) {
+    await new Promise((resolve) => setTimeout(resolve, 220))
+    const session = demoInterviewSessions.get(id)
+    if (!session) throw Object.assign(new Error('模拟面试会话不存在'), { status: 404 })
+    const report = demoFinalReport(session.mode)
+    const updated = {
+      ...session,
+      status: 'completed',
+      current_question: null,
+      overall_score: report.overall_score,
+      final_report: report,
+      updated_at: date(),
+      transcript: [
+        ...session.transcript,
+        { kind: 'system', question_index: session.current_question_index, mode: session.mode, content: '候选人请求提前结束模拟面试，正在生成综合复盘报告。', topic: '', followup_round: 0 },
+      ],
+    }
+    demoInterviewSessions.set(id, updated)
+    archiveDemoMistakes(updated)
+    return updated
+  },
+  deleteInterviewSession(id) {
+    demoInterviewSessions.delete(id)
+  },
+
+  interviewMistakes: (filters) =>
+    [...demoMistakes.values()].filter((item) => {
+      if (filters?.status && item.status !== filters.status) return false
+      if (filters?.mode && item.mode !== filters.mode) return false
+      return true
+    }),
+  reviewInterviewMistake(id, payload) {
+    const existing = demoMistakes.get(id)
+    if (!existing) throw Object.assign(new Error('错题记录不存在'), { status: 404 })
+    const updated = {
+      ...existing,
+      ...(payload.status ? { status: payload.status } : {}),
+      ...(payload.review_note !== undefined ? { review_note: payload.review_note } : {}),
+      updated_at: date(),
+    }
+    demoMistakes.set(id, updated)
+    return updated
+  },
+  deleteInterviewMistake(id) {
+    demoMistakes.delete(id)
+  },
+  interviewGrowth: () => computeDemoGrowth(),
 }
 
 let demoSerial = 100
@@ -488,5 +705,313 @@ function toDemoResumeSummary(record) {
     skills_count: record.parsed.skills?.length ?? 0,
     projects_count: record.parsed.projects?.length ?? 0,
     created_at: record.created_at,
+  }
+}
+
+const demoModeNames = {
+  baguwen: '八股文专项',
+  project_deep_dive: '项目深挖',
+  hr_star: 'HR STAR 行为面',
+}
+
+function demoModeQuestion(mode, index) {
+  const bank = {
+    baguwen: {
+      topic: '数据库与事务隔离',
+      question: 'PostgreSQL MVCC 如何通过快照实现读写不互斥？长事务会带来什么隐患？',
+      expected_points: ['xmin/xmax 版本链', 'VACUUM 与膨胀治理'],
+    },
+    project_deep_dive: {
+      topic: 'RAG 混合检索权衡',
+      question: '在 TalkMate 中为什么采用 pgvector + BM25 + RRF 融合，而不是单一向量召回？',
+      expected_points: ['精确专有名词召回缺陷', 'RRF 无需分数归一化'],
+    },
+    hr_star: {
+      topic: '跨团队分歧与推动',
+      question: '请用 STAR 结构讲述一次你在需求变更或进度冲突时，如何对齐优先级并推动落地？',
+      expected_points: ['清晰背景与动作', '可衡量的结果与复盘'],
+    },
+  }
+  const picked = bank[mode] || bank.project_deep_dive
+  return {
+    question_index: index,
+    mode,
+    topic: picked.topic,
+    question: picked.question,
+    expected_points: picked.expected_points,
+    is_followup: false,
+    followup_round: 0,
+  }
+}
+
+function demoFinalReport(mode) {
+  return {
+    overall_score: 82,
+    summary: '整体回答结构清晰，能够结合项目实践说明技术权衡，建议在边界故障与量化指标上继续打磨。',
+    dimension_scores: [
+      { dimension: '技术/内容深度', score: 4, comment: '理解核心原理并能给出方案对比' },
+      { dimension: '表达清晰度', score: 4, comment: '逻辑顺序合理，结论先行' },
+      { dimension: '问题相关性', score: 5, comment: '紧扣追问核心，无明显跑题' },
+    ],
+    highlights: ['能够结合具体代码仓与架构决策作答', '具备基础的降级与安全性边界意识'],
+    weak_points: ['高并发压测指标与容量估算细节偏少'],
+    question_reviews: [
+      {
+        question_index: 1,
+        mode,
+        topic: demoModeQuestion(mode, 1).topic,
+        question: demoModeQuestion(mode, 1).question,
+        score: 4,
+        strengths: ['方向准确'],
+        improvements: ['补充故障恢复或扩展阈值'],
+        reference_points: demoModeQuestion(mode, 1).expected_points,
+      },
+    ],
+    degraded: false,
+    degraded_notes: [],
+  }
+}
+
+const demoInterviewSessions = new Map([
+  [
+    'demo-session-live',
+    {
+      id: 'demo-session-live',
+      title: '后端工程师（AI 应用）',
+      mode: 'project_deep_dive',
+      status: 'in_progress',
+      max_questions: 4,
+      max_followups: 2,
+      token_budget: 12000,
+      token_used: 860,
+      current_question_index: 1,
+      current_followup_count: 0,
+      overall_score: null,
+      resume_brief: sampleDemoResume.parsed.candidate_summary,
+      jd_brief: '重点考察：FastAPI 异步流式服务、RAG 检索质量与降级、PostgreSQL 并发与一致性。',
+      knowledge_snippets: [
+        { doc_id: 'interview-project-deep-dive', title: '项目深挖与架构权衡', category: '面试沟通', snippet: '回答选型问题时优先陈述约束条件，再比较两个以上备选方案。' },
+      ],
+      current_question: demoModeQuestion('project_deep_dive', 1),
+      transcript: [
+        {
+          kind: 'question',
+          question_index: 1,
+          mode: 'project_deep_dive',
+          topic: demoModeQuestion('project_deep_dive', 1).topic,
+          content: demoModeQuestion('project_deep_dive', 1).question,
+          followup_round: 0,
+        },
+      ],
+      degraded_notes: [],
+      final_report: null,
+      created_at: date(0),
+      updated_at: date(0),
+    },
+  ],
+  [
+    'demo-session-done-1',
+    {
+      id: 'demo-session-done-1',
+      title: '后端基础摸底（第 1 轮）',
+      mode: 'baguwen',
+      status: 'completed',
+      max_questions: 4,
+      max_followups: 1,
+      token_budget: 12000,
+      token_used: 2100,
+      current_question_index: 4,
+      current_followup_count: 0,
+      overall_score: 68,
+      resume_brief: '',
+      jd_brief: '',
+      knowledge_snippets: [],
+      current_question: null,
+      transcript: [],
+      degraded_notes: [],
+      final_report: demoFinalReport('baguwen'),
+      created_at: date(7),
+      updated_at: date(7),
+    },
+  ],
+  [
+    'demo-session-done-2',
+    {
+      id: 'demo-session-done-2',
+      title: 'TalkMate 项目深挖（第 2 轮）',
+      mode: 'project_deep_dive',
+      status: 'completed',
+      max_questions: 4,
+      max_followups: 2,
+      token_budget: 12000,
+      token_used: 2850,
+      current_question_index: 4,
+      current_followup_count: 0,
+      overall_score: 76,
+      resume_brief: '',
+      jd_brief: '',
+      knowledge_snippets: [],
+      current_question: null,
+      transcript: [],
+      degraded_notes: [],
+      final_report: demoFinalReport('project_deep_dive'),
+      created_at: date(4),
+      updated_at: date(4),
+    },
+  ],
+  [
+    'demo-session-done-3',
+    {
+      id: 'demo-session-done-3',
+      title: '综合模拟面（第 3 轮）',
+      mode: 'hr_star',
+      status: 'completed',
+      max_questions: 4,
+      max_followups: 1,
+      token_budget: 12000,
+      token_used: 2420,
+      current_question_index: 4,
+      current_followup_count: 0,
+      overall_score: 84,
+      resume_brief: '',
+      jd_brief: '',
+      knowledge_snippets: [],
+      current_question: null,
+      transcript: [],
+      degraded_notes: [],
+      final_report: demoFinalReport('hr_star'),
+      created_at: date(1),
+      updated_at: date(1),
+    },
+  ],
+])
+
+const demoMistakes = new Map([
+  [
+    'demo-mistake-1',
+    {
+      id: 'demo-mistake-1',
+      session_id: 'demo-session-done-1',
+      question_index: 2,
+      mode: 'baguwen',
+      topic: '缓存与数据库双写一致性',
+      question: '高并发场景下先更新数据库再删缓存仍可能读到旧值，你会如何兜底？',
+      score: 2,
+      weak_points: ['缓存一致性', '并发竞态'],
+      improvements: ['说明事务提交后失效与延迟双删的适用边界', '补充消息队列异步重试方案'],
+      reference_points: ['Binlog/Outbox 异步失效', '短 TTL 兜底', '读写分离延迟考虑'],
+      status: 'todo',
+      review_note: '重点复习事务提交与缓存失效时序',
+      created_at: date(7),
+      updated_at: date(7),
+    },
+  ],
+  [
+    'demo-mistake-2',
+    {
+      id: 'demo-mistake-2',
+      session_id: 'demo-session-done-2',
+      question_index: 3,
+      mode: 'project_deep_dive',
+      topic: 'SSE 断连取消与资源回收',
+      question: '客户端在模型流式输出中途点击停止，后端如何避免继续浪费 Token 与脏写数据库？',
+      score: 3,
+      weak_points: ['SSE 流式取消'],
+      improvements: ['补充 ASGI disconnect 监听与 cancel scope 机制'],
+      reference_points: ['aclose 主动关闭生成器', '未完成轮次不落库'],
+      status: 'mastered',
+      review_note: '已对照 chat.py 梳理完取消流程',
+      created_at: date(4),
+      updated_at: date(2),
+    },
+  ],
+])
+
+function archiveDemoMistakes(session) {
+  const reviews = session.final_report?.question_reviews || []
+  for (const r of reviews) {
+    if (r.score <= 3) {
+      const id = `demo-mistake-${session.id}-${r.question_index}`
+      if (!demoMistakes.has(id)) {
+        demoMistakes.set(id, {
+          id,
+          session_id: session.id,
+          question_index: r.question_index,
+          mode: r.mode || session.mode,
+          topic: r.topic,
+          question: r.question,
+          score: r.score,
+          weak_points: [r.topic],
+          improvements: r.improvements || [],
+          reference_points: r.reference_points || [],
+          status: 'todo',
+          review_note: '',
+          created_at: date(),
+          updated_at: date(),
+        })
+      }
+    }
+  }
+}
+
+function computeDemoGrowth() {
+  const completed = [...demoInterviewSessions.values()]
+    .filter((s) => s.status === 'completed' && s.overall_score !== null)
+    .sort((a, b) => a.updated_at.localeCompare(b.updated_at))
+  const scores = completed.map((s) => s.overall_score)
+  const total = scores.length
+  const modeBuckets = {}
+  for (const s of completed) {
+    if (!modeBuckets[s.mode]) modeBuckets[s.mode] = []
+    modeBuckets[s.mode].push(s.overall_score)
+  }
+  const weakCounts = {}
+  for (const m of demoMistakes.values()) {
+    if (m.status !== 'todo') continue
+    for (const label of new Set([m.topic, ...(m.weak_points || [])])) {
+      weakCounts[label] = (weakCounts[label] || 0) + 1
+    }
+  }
+  return {
+    total_completed: total,
+    average_score: total ? Math.round((scores.reduce((a, b) => a + b, 0) / total) * 10) / 10 : null,
+    best_score: total ? Math.max(...scores) : null,
+    latest_delta: total >= 2 ? scores[total - 1] - scores[total - 2] : null,
+    todo_mistakes_count: [...demoMistakes.values()].filter((m) => m.status === 'todo').length,
+    mastered_mistakes_count: [...demoMistakes.values()].filter((m) => m.status === 'mastered').length,
+    trend_points: completed.map((s) => ({
+      session_id: s.id,
+      title: s.title,
+      mode: s.mode,
+      overall_score: s.overall_score,
+      question_count: s.current_question_index,
+      completed_at: s.updated_at,
+    })),
+    mode_averages: Object.entries(modeBuckets).map(([mode, arr]) => ({
+      mode,
+      count: arr.length,
+      average_score: Math.round((arr.reduce((a, b) => a + b, 0) / arr.length) * 10) / 10,
+    })),
+    top_weak_topics: Object.entries(weakCounts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([topic, count]) => ({ topic, count })),
+  }
+}
+
+function toDemoSessionSummary(detail) {
+  return {
+    id: detail.id,
+    title: detail.title,
+    mode: detail.mode,
+    status: detail.status,
+    max_questions: detail.max_questions,
+    max_followups: detail.max_followups,
+    token_budget: detail.token_budget,
+    token_used: detail.token_used,
+    current_question_index: detail.current_question_index,
+    overall_score: detail.overall_score ?? null,
+    created_at: detail.created_at,
+    updated_at: detail.updated_at,
   }
 }

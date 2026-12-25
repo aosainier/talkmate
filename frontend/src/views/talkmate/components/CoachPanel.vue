@@ -123,6 +123,15 @@
           <button type="button" :disabled="locked" @click="emit('edit')">修改</button>
           <button type="button" :disabled="locked" @click="emit('decide', 'reject')">拒绝</button>
         </div>
+        <div v-else-if="candidate.status === 'confirmed'" class="tm-memory-actions">
+          <span v-if="candidate.decay_weight !== undefined" class="tm-weight-badge">
+            权重 {{ Math.round(candidate.decay_weight * 100) }}%
+          </span>
+          <button type="button" :disabled="locked" @click="emit('edit-memory', candidate)">编辑</button>
+          <button class="tm-btn-danger" type="button" :disabled="locked" @click="emit('delete-memory', candidate)">
+            删除
+          </button>
+        </div>
         <button
           v-else-if="candidate.status === 'rejected'"
           class="tm-text-btn"
@@ -138,9 +147,20 @@
       <div v-for="memory in otherMemories" :key="memory.id" class="tm-memory-card">
         <header>
           <strong>{{ memory.topic }}</strong>
-          <span class="tm-status-badge is-confirmed">已确认</span>
+          <div class="tm-memory-badges">
+            <span v-if="memory.decay_weight !== undefined" class="tm-weight-badge">
+              权重 {{ Math.round(memory.decay_weight * 100) }}%
+            </span>
+            <span class="tm-status-badge is-confirmed">已确认</span>
+          </div>
         </header>
         <p>{{ memory.observation }}</p>
+        <div class="tm-memory-actions">
+          <button type="button" :disabled="locked" @click="emit('edit-memory', memory)">编辑</button>
+          <button class="tm-btn-danger" type="button" :disabled="locked" @click="emit('delete-memory', memory)">
+            删除
+          </button>
+        </div>
       </div>
     </div>
 
@@ -193,6 +213,8 @@ const emit = defineEmits<{
   'open-memory': []
   decide: [action: MemoryAction]
   edit: []
+  'edit-memory': [memory: Memory]
+  'delete-memory': [memory: Memory]
   'generate-review': []
   'propose-memory': []
 }>()

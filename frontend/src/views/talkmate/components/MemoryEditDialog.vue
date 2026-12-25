@@ -1,7 +1,7 @@
 <template>
   <dialog ref="memoryDialog" class="tm-memory-dialog" aria-labelledby="tm-memory-title">
     <header>
-      <h2 id="tm-memory-title">更正沟通观察</h2>
+      <h2 id="tm-memory-title">{{ dialogMode === 'edit' ? '编辑已确认记忆' : '更正沟通观察' }}</h2>
       <button class="tm-icon-btn" type="button" aria-label="关闭更正窗口" @click="close()">
         <Close />
       </button>
@@ -36,9 +36,11 @@ defineProps<{
 }>()
 const emit = defineEmits<{ save: [changes: MemoryChanges] }>()
 const memoryDialog = ref<HTMLDialogElement | null>(null)
+const dialogMode = ref<'modify' | 'edit'>('modify')
 const memoryEdit = reactive({ topic: '', observation: '', reason: '' })
 
-function open(candidate: Memory): void {
+function open(candidate: Memory, mode: 'modify' | 'edit' = 'modify'): void {
+  dialogMode.value = mode
   memoryEdit.topic = candidate.topic
   memoryEdit.observation = candidate.observation
   memoryEdit.reason = ''

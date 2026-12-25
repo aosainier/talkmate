@@ -346,6 +346,30 @@
   background: var(--tm-surface-hover);
 }
 
+.tm-memory-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tm-weight-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--tm-surface-subtle);
+  border: 1px solid var(--tm-border);
+  color: var(--tm-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.tm-memory-actions .tm-btn-danger:hover:not(:disabled) {
+  border-color: var(--tm-danger);
+  background: var(--tm-danger-soft);
+  color: var(--tm-danger);
+}
+
 .tm-text-btn {
   margin-top: 10px;
 }

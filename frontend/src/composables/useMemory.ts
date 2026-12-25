@@ -11,7 +11,7 @@ import type { WorkspaceState } from './useWorkspace'
 export type ToolPanel = 'review' | 'memory'
 
 export interface MemoryDialogHandle {
-  open: (candidate: Memory) => void
+  open: (memory: Memory, mode?: 'modify' | 'edit') => void
   close: () => void
 }
 
@@ -33,6 +33,7 @@ export function useMemory(
   const memoryNotice = ref('')
   const memoryBusy = ref(false)
   const memoryDialog = ref<MemoryDialogHandle | null>(null)
+  const editingMemory = ref<Memory | null>(null)
   const otherMemories = computed(() => memories.value.filter((memory) => memory.id !== candidate.value?.id))
   const confirmedCount = computed(
     () => otherMemories.value.length + (candidate.value?.status === 'confirmed' ? 1 : 0)
@@ -101,8 +102,22 @@ export function useMemory(
 
   function startMemoryEdit(): void {
     if (isLocked() || !candidate.value) return
+    editingMemory.value = candidate.value
     toolError.value = ''
-    memoryDialog.value?.open(candidate.value)
+    memoryDialog.value?.open(candidate.value, 'modify')
+  }
+
+  function startConfirmedMemoryEdit(memory: Memory): void {
+    if (isLocked()) return
+    editingMemory.value = memory
+    toolError.value = ''
+    memoryDialog.value?.open(memory, 'edit')
+  }
+
+  function removeSuperseded(supersededIds?: string[]): void {
+    if (!supersededIds?.length) return
+    const drop = new Set(supersededIds)
+    memories.value = memories.value.filter((item) => !drop.has(item.id))
   }
 
   function decideMemory(action: MemoryAction, changes?: MemoryChanges): Promise<void> | undefined {
@@ -114,9 +129,55 @@ export function useMemory(
         updateCandidate(result.memory)
         if (result.memory.status === 'confirmed') {
           listRequest?.abort()
+          removeSuperseded(result.superseded_ids)
           memories.value = [result.memory, ...memories.value.filter((memory) => memory.id !== id)]
         }
+        editingMemory.value = null
         memoryDialog.value?.close()
+      }
+    )
+  }
+
+  function updateConfirmedMemory(target: Memory, changes: MemoryChanges): Promise<void> | undefined {
+    if (isLocked()) return
+    return mutateMemory(
+      (options) => talkmate.updateMemory(target.id, target.revision, changes, options),
+      (result) => {
+        listRequest?.abort()
+        removeSuperseded(result.superseded_ids)
+        memories.value = [result.memory, ...memories.value.filter((memory) => memory.id !== target.id)]
+        if (candidate.value?.id === target.id) {
+          updateCandidate(result.memory)
+        }
+        editingMemory.value = null
+        memoryDialog.value?.close()
+      }
+    )
+  }
+
+  function saveMemoryEdit(changes: MemoryChanges): Promise<void> | undefined {
+    const target = editingMemory.value
+    if (target && target.status === 'confirmed') {
+      return updateConfirmedMemory(target, changes)
+    }
+    return decideMemory('modify', changes)
+  }
+
+  function removeMemory(target: Memory): Promise<void> | undefined {
+    if (isLocked()) return
+    if (!window.confirm(`删除记忆「${target.topic}」？删除后将立即生效且不可恢复。`)) return
+    return mutateMemory(
+      async (options) => {
+        await talkmate.deleteMemory(target.id, options)
+        return { prompt: '已删除该条个人记忆。' }
+      },
+      () => {
+        memories.value = memories.value.filter((item) => item.id !== target.id)
+        if (candidate.value?.id === target.id) {
+          candidate.value = null
+          currentSession.value.candidateId = null
+          persist()
+        }
       }
     )
   }
@@ -148,6 +209,9 @@ export function useMemory(
     openMemory,
     proposeMemory,
     startMemoryEdit,
+    startConfirmedMemoryEdit,
+    saveMemoryEdit,
+    removeMemory,
     decideMemory,
     resetMemory,
   }

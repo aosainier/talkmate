@@ -11,6 +11,7 @@ from app.agent.memory import MemoryText, ReviewDecision, Topic, extract_observat
 from app.api.auth import RequiredAccount
 from app.chat.store import ChatStorageUnavailable, SessionNotFound, read_history
 from app.memory import store
+from app.memory.lifecycle import compute_time_decay_weight
 
 
 router = APIRouter(prefix="/api", tags=["memory"])
@@ -32,11 +33,33 @@ class ModifyRequest(ReviewRequest):
     reason: MemoryText | None = None
 
 
-class MemoryResponse(BaseModel):
-    """当前记录及下一次审核可用的提示。"""
+class UpdateConfirmedMemoryRequest(ReviewRequest):
+    topic: Topic
+    observation: MemoryText
+    reason: MemoryText | None = None
 
-    memory: store.MemoryRecord | None
+
+class MemoryView(BaseModel):
+    """对外展示的个人记忆视图，附带基于更新时间的衰减权重。"""
+
+    id: UUID
+    thread_id: str
+    topic: str
+    observation: str
+    kind: store.MemoryKind
+    status: store.MemoryStatus
+    revision: int
+    revision_history: list[dict[str, str | int | None]]
+    updated_at: store.datetime
+    decay_weight: float = 1.0
+
+
+class MemoryResponse(BaseModel):
+    """当前记录、被自动覆盖的冲突旧记忆 ID 及下一步提示。"""
+
+    memory: MemoryView | None
     prompt: str | None = None
+    superseded_ids: list[UUID] = Field(default_factory=list)
 
 
 @contextmanager
@@ -52,8 +75,33 @@ def _memory_errors():
         raise HTTPException(status_code=503, detail="个人记忆暂时不可用") from exc
 
 
-def _response(record: store.MemoryRecord) -> MemoryResponse:
-    return MemoryResponse(memory=record, prompt=review_prompt(record))
+def _to_view(record: store.MemoryRecord) -> MemoryView:
+    weight = round(compute_time_decay_weight(record.updated_at), 2)
+    return MemoryView(
+        id=record.id,
+        thread_id=record.thread_id,
+        topic=record.topic,
+        observation=record.observation,
+        kind=record.kind,
+        status=record.status,
+        revision=record.revision,
+        revision_history=record.revision_history,
+        updated_at=record.updated_at,
+        decay_weight=weight,
+    )
+
+
+def _response(
+    record: store.MemoryRecord,
+    *,
+    prompt: str | None = None,
+    superseded_ids: list[UUID] | None = None,
+) -> MemoryResponse:
+    return MemoryResponse(
+        memory=_to_view(record),
+        prompt=prompt if prompt is not None else review_prompt(record),
+        superseded_ids=superseded_ids or [],
+    )
 
 
 @router.post("/chat/{thread_id}/memory/candidates")
@@ -93,8 +141,42 @@ def _review(memory_id: UUID, user_id: str, request: ReviewRequest, decision: Rev
 
 @router.post("/memory/{memory_id}/confirm")
 def confirm_memory(memory_id: UUID, request: ReviewRequest, account: RequiredAccount) -> MemoryResponse:
-    """确认所见版本，使它可供后续聊天参考。"""
-    return _review(memory_id, account.user_id, request, ReviewDecision(action="confirm"))
+    """确认所见版本并自动覆盖冲突旧记忆，使最新记忆供后续聊天参考。"""
+    with _memory_errors():
+        record = store.get_memory(account.user_id, memory_id)
+        if record.revision != request.revision:
+            raise store.MemoryConflict("记忆候选已更新，请重新读取后再决定。")
+        update = resume_review(record, ReviewDecision(action="confirm"))
+        saved = store.apply_review(
+            account.user_id, record, **update, action="confirm", reason=None,
+        )
+        superseded_ids = store.supersede_conflicting_memories(account.user_id, saved)
+        prompt = review_prompt(saved)
+        if superseded_ids:
+            prompt = f"已确认保存，并自动覆盖 {len(superseded_ids)} 条冲突旧记忆。"
+    return _response(saved, prompt=prompt, superseded_ids=superseded_ids)
+
+
+@router.post("/memory/{memory_id}/update")
+def update_memory(
+    memory_id: UUID, request: UpdateConfirmedMemoryRequest, account: RequiredAccount
+) -> MemoryResponse:
+    """直接编辑已确认的长期记忆（含乐观锁版本校验与冲突旧记忆覆盖）。"""
+    with _memory_errors():
+        record = store.get_memory(account.user_id, memory_id)
+        if record.revision != request.revision:
+            raise store.MemoryConflict("记忆已更新，请刷新后再编辑。")
+        saved, superseded_ids = store.update_confirmed_memory(
+            account.user_id,
+            record,
+            topic=request.topic,
+            observation=request.observation,
+            reason=request.reason,
+        )
+        prompt = "已更新该条长期记忆。"
+        if superseded_ids:
+            prompt = f"已更新该条记忆，并自动覆盖 {len(superseded_ids)} 条冲突旧记忆。"
+    return _response(saved, prompt=prompt, superseded_ids=superseded_ids)
 
 
 @router.post("/memory/{memory_id}/reject")
@@ -120,10 +202,10 @@ def read_memory(memory_id: UUID, account: RequiredAccount) -> MemoryResponse:
 
 
 @router.get("/memory")
-def confirmed_memories(account: RequiredAccount) -> list[store.MemoryRecord]:
-    """查看已确认的个人记录及修订历史。"""
+def confirmed_memories(account: RequiredAccount) -> list[MemoryView]:
+    """查看已确认的个人记录、时间衰减权重及修订历史。"""
     with _memory_errors():
-        return store.list_confirmed_memories(account.user_id)
+        return [_to_view(record) for record in store.list_confirmed_memories(account.user_id)]
 
 
 class DeleteResponse(BaseModel):

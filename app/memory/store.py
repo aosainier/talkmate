@@ -10,6 +10,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from app.core.db import DatabaseNotConfiguredError, get_connection
+from app.memory.lifecycle import detect_conflicting_memories, rank_observations_with_decay
 
 
 MemoryStatus = Literal["candidate", "confirmed", "rejected"]
@@ -189,21 +190,138 @@ def delete_memory(user_id: str, memory_id: UUID) -> None:
             raise MemoryNotFound
 
 
-def relevant_observations(user_id: str, utterance: str) -> list[str]:
-    """按本次发言中再次出现的主题词，选取每个主题最新的已确认记录。"""
+def supersede_conflicting_memories(user_id: str, keeper: MemoryRecord) -> list[UUID]:
+    """在确认新记忆后自动识别冲突的旧记忆并标记覆盖，保留完整的审计修订历史。"""
     with _connection() as connection:
         rows = connection.execute(
-            """
-            SELECT latest.observation FROM (
-                SELECT DISTINCT ON (lower(topic)) id, observation, updated_at
-                FROM user_memory
-                WHERE user_id = %s AND status = 'confirmed'
-                    AND strpos(lower(%s), lower(topic)) > 0
-                ORDER BY lower(topic), updated_at DESC, id DESC
-            ) latest
+            f"""
+            SELECT {_COLUMNS} FROM user_memory
+            WHERE user_id = %s AND status = 'confirmed' AND id <> %s
             ORDER BY updated_at DESC, id DESC
-            LIMIT 3
+            """,
+            (user_id, keeper.id),
+        ).fetchall()
+        existing = [MemoryRecord(*row) for row in rows]
+        conflicts = detect_conflicting_memories(
+            keeper.topic, keeper.observation, existing, exclude_id=keeper.id
+        )
+        superseded_ids: list[UUID] = []
+        for conflict in conflicts:
+            audit_entry = {
+                "revision": conflict.revision,
+                "status": conflict.status,
+                "kind": conflict.kind,
+                "topic": conflict.topic,
+                "observation": conflict.observation,
+                "action": "superseded",
+                "reason": f"被新记忆覆盖：{keeper.topic}",
+                "updated_at": conflict.updated_at.isoformat(),
+            }
+            updated = connection.execute(
+                """
+                UPDATE user_memory
+                SET status = 'rejected', revision = revision + 1, updated_at = now(),
+                    revision_history = revision_history || %s
+                WHERE id = %s AND user_id = %s AND status = 'confirmed' AND revision = %s
+                RETURNING id
+                """,
+                (Jsonb([audit_entry]), conflict.id, user_id, conflict.revision),
+            ).fetchone()
+            if updated is not None:
+                superseded_ids.append(updated[0])
+    return superseded_ids
+
+
+def update_confirmed_memory(
+    user_id: str,
+    current: MemoryRecord,
+    *,
+    topic: str,
+    observation: str,
+    reason: str | None,
+) -> tuple[MemoryRecord, list[UUID]]:
+    """直接编辑一条已确认的长期记忆（乐观锁校验），并同步覆盖与之冲突的旧记忆。"""
+    if current.status != "confirmed":
+        raise MemoryConflict("仅支持直接编辑已确认的个人记忆。")
+    previous = {
+        "revision": current.revision,
+        "status": current.status,
+        "kind": current.kind,
+        "topic": current.topic,
+        "observation": current.observation,
+        "action": "edit",
+        "reason": reason,
+        "updated_at": current.updated_at.isoformat(),
+    }
+    with _connection() as connection:
+        row = connection.execute(
+            f"""
+            UPDATE user_memory
+            SET topic = %s, observation = %s, revision = revision + 1, updated_at = now(),
+                revision_history = revision_history || %s
+            WHERE id = %s AND user_id = %s AND status = 'confirmed' AND revision = %s
+            RETURNING {_COLUMNS}
+            """,
+            (topic, observation, Jsonb([previous]), current.id, user_id, current.revision),
+        ).fetchone()
+        if row is None:
+            owned = connection.execute(
+                "SELECT 1 FROM user_memory WHERE id = %s AND user_id = %s",
+                (current.id, user_id),
+            ).fetchone()
+            if owned is None:
+                raise MemoryNotFound
+            raise MemoryConflict("记忆已更新，请刷新后再编辑。")
+        saved = MemoryRecord(*row)
+
+        other_rows = connection.execute(
+            f"""
+            SELECT {_COLUMNS} FROM user_memory
+            WHERE user_id = %s AND status = 'confirmed' AND id <> %s
+            ORDER BY updated_at DESC, id DESC
+            """,
+            (user_id, saved.id),
+        ).fetchall()
+        conflicts = detect_conflicting_memories(
+            saved.topic, saved.observation, [MemoryRecord(*r) for r in other_rows], exclude_id=saved.id
+        )
+        superseded_ids: list[UUID] = []
+        for conflict in conflicts:
+            audit_entry = {
+                "revision": conflict.revision,
+                "status": conflict.status,
+                "kind": conflict.kind,
+                "topic": conflict.topic,
+                "observation": conflict.observation,
+                "action": "superseded",
+                "reason": f"被编辑后的记忆覆盖：{saved.topic}",
+                "updated_at": conflict.updated_at.isoformat(),
+            }
+            updated = connection.execute(
+                """
+                UPDATE user_memory
+                SET status = 'rejected', revision = revision + 1, updated_at = now(),
+                    revision_history = revision_history || %s
+                WHERE id = %s AND user_id = %s AND status = 'confirmed' AND revision = %s
+                RETURNING id
+                """,
+                (Jsonb([audit_entry]), conflict.id, user_id, conflict.revision),
+            ).fetchone()
+            if updated is not None:
+                superseded_ids.append(updated[0])
+    return saved, superseded_ids
+
+
+def relevant_observations(user_id: str, utterance: str) -> list[str]:
+    """按本次发言命中的主题词与时间衰减权重，选取最相关的已确认记录。"""
+    with _connection() as connection:
+        rows = connection.execute(
+            f"""
+            SELECT {_COLUMNS} FROM user_memory
+            WHERE user_id = %s AND status = 'confirmed'
+                AND strpos(lower(%s), lower(topic)) > 0
+            ORDER BY lower(topic), updated_at DESC, id DESC
             """,
             (user_id, utterance),
         ).fetchall()
-    return [row[0] for row in rows]
+    return rank_observations_with_decay([MemoryRecord(*row) for row in rows], utterance, limit=3)
