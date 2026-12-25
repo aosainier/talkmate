@@ -203,6 +203,8 @@
   border-radius: 999px;
   font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .tm-status-badge.is-candidate {
@@ -350,6 +352,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
 }
 
 .tm-weight-badge {
@@ -362,6 +365,8 @@
   color: var(--tm-muted);
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .tm-memory-actions .tm-btn-danger:hover:not(:disabled) {

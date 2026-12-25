@@ -53,14 +53,15 @@
 }
 
 .tm-prep-tabs {
-  display: inline-grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 4px;
-  padding: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px;
   border: 1px solid var(--tm-border);
   border-radius: 12px;
   background: var(--tm-surface-subtle);
-  max-width: 860px;
+  width: fit-content;
+  max-width: 100%;
 }
 
 .tm-prep-tabs button {
@@ -68,15 +69,16 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 38px;
-  padding: 0 12px;
+  min-height: 36px;
+  padding: 0 11px;
   border: 0;
   border-radius: 9px;
   background: transparent;
   color: var(--tm-muted);
-  font-size: 14.5px;
+  font-size: 13.5px;
   font-weight: 500;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .tm-prep-tabs button[aria-selected="true"] {

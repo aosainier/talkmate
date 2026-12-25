@@ -45,7 +45,7 @@
           :aria-selected="activeTab === 'repo'"
           @click="emit('update:activeTab', 'repo')"
         >
-          <span>GitHub 代码仓深挖</span>
+          <span>代码仓深挖</span>
           <em v-if="repoReports.length" class="tm-prep-count">{{ repoReports.length }}</em>
         </button>
         <button

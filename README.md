@@ -12,7 +12,7 @@
 ![PostgreSQL 17 + pgvector](https://img.shields.io/badge/PostgreSQL-17%20%2B%20pgvector-4169E1?style=flat-square&logo=postgresql&logoColor=white)
 ![License MIT](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)
 
-[在线演示](https://talkmate-demo.lustrousbatch16.chatgpt.site/) · [界面演示](#界面演示) · [核心亮点](#核心亮点) · [系统架构](#系统架构) · [评测与质量](#评测与质量) · [技术栈与结构](#技术栈与项目结构) · [快速启动](#快速启动)
+[在线演示](https://talkmate-demo.lustrousbatch16.chatgpt.site/) · [界面演示](#界面演示) · [核心亮点](#核心亮点) · [系统架构](#系统架构) · [技术难点](docs/technical-deep-dive.md) · [评测与质量](#评测与质量) · [快速启动](#快速启动)
 
 </div>
 
@@ -20,10 +20,12 @@
 
 ## 界面演示
 
-![桌面端对话与会话复盘](docs/screenshot-chat.png)
+![TalkMate 对话教练与模拟面试全流程演示](docs/talkmate-demo.gif)
 
 <details>
-<summary>查看移动端候选记忆确认面板</summary>
+<summary>查看桌面端静态截图与移动端候选记忆确认面板</summary>
+
+![桌面端对话与会话复盘](docs/screenshot-chat.png)
 
 <img src="docs/screenshot-memory.png" width="390" alt="移动端候选记忆面板，一条项目延期沟通偏好等待确认，下方是两条已确认记忆" />
 
@@ -40,6 +42,8 @@
 | **混合检索 RAG、重排与引用溯源** | 6 类 53 篇垂直沟通知识库按 Markdown 标题切分为父/子块（123 父块 / 369 子块，比例 `1:3.00`）；多轮追问经 Query Rewrite 消解指代（首轮零额外调用），再由 `pgvector` HNSW 向量索引与 GIN 倒排 Okapi BM25 双路召回、RRF（`k=60`）融合与 BGE-Reranker 精排；命中的父块 ID 与来源标题落库并透传前端气泡下方可展开「参考依据」，同时兼容独立 `stdio` MCP 工具服务。 | [`store.py`](app/rag/store.py) · [`bm25.py`](app/rag/bm25.py) · [`query_rewrite.py`](app/rag/query_rewrite.py) · [`reranker.py`](app/rag/reranker.py) |
 | **长期记忆生命周期与安全隐私边界** | 长期记忆支持查看、编辑、删除与 `revision` 乐观锁防并发覆盖（冲突返回 `409`）；内置互斥属性槽位冲突检测（如变更目标岗位/目标城市时自动覆盖旧记忆并写入审计历史）与 30 天指数半衰期时间衰减排序；粘贴的外部聊天原文仅在带 30 分钟 TTL 与上限的内存暂存区流转，零落库；全站采用 HttpOnly Cookie、`X-TalkMate-Request: 1` CSRF 防护头与滑动窗口限流。 | [`lifecycle.py`](app/memory/lifecycle.py) · [`memory.py`](app/api/memory.py) · [`chat.py`](app/api/chat.py) |
 | **SSE 流式交互与性能开销控制** | POST SSE 流式对话支持断连监听取消与原位重新生成（已归档复盘/评分轮次仅改写文案，不重复触发副作用）；Markdown 经自定义 AST 安全渲染，零 `v-html` 注入；后端采用 `psycopg_pool` 连接池、读阶段连接作用域复用与查询向量 `@lru_cache`，前端以 `Promise.allSettled` 并行加载、单项故障不阻塞主界面。 | [`chat.py`](app/api/chat.py) · [`db.py`](app/core/db.py) · [`useChat.ts`](frontend/src/composables/useChat.ts) · [`formatMessage.ts`](frontend/src/views/talkmate/formatMessage.ts) |
+
+> 深入设计权衡与边界分析见：[《TalkMate 技术难点与解决方案》](docs/technical-deep-dive.md)。
 
 ---
 
@@ -85,6 +89,59 @@ flowchart TD
   E -->|"next_question"| Q
   E -->|"finish_report（题完或超预算）"| P
   P --> END(["END"])
+```
+
+</details>
+
+<details>
+<summary>展开查看：核心业务时序图（SSE 流式对话 + RAG 检索 + 记忆确认）</summary>
+
+```mermaid
+sequenceDiagram
+  actor User as 用户
+  participant Web as Vue 3 前端
+  participant API as FastAPI
+  participant Graph as LangGraph
+  participant RAG as BM25 + pgvector + Reranker
+  participant DB as PostgreSQL 17
+
+  User->>Web: 发送消息（携带 HttpOnly Cookie + CSRF 头）
+  Web->>API: POST /api/chat/stream (SSE)
+  API->>DB: 读阶段作用域复用连接（历史 + 衰减加权记忆 + 状态）
+  API->>Graph: 流式执行多意图 StateGraph
+  Graph->>RAG: 多轮指代重写 + 双路召回 + RRF(k=60) + 重排
+  RAG->>DB: 查询 HNSW 向量索引与 GIN 倒排索引
+  RAG-->>Graph: 返回父块上下文与引用溯源
+  Graph-->>Web: SSE token 事件逐段推送（断连即时 CancelScope 回收）
+  API->>DB: 落库消息与 citations + 可选复盘/评分存档
+  Web-->>User: 渲染气泡与可展开「参考依据」
+  User->>API: POST /api/memory/{id}/confirm (revision 乐观锁)
+  API->>DB: 条件更新确认 + 同事务覆盖互斥槽位旧记忆(superseded)
+```
+
+</details>
+
+<details>
+<summary>展开查看：核心数据库 ER 图</summary>
+
+```mermaid
+erDiagram
+  users ||--o| accounts : "登录凭证"
+  accounts ||--o{ auth_sessions : "会话令牌"
+  users ||--o{ chat_sessions : "拥有"
+  chat_sessions ||--o{ chat_messages : "包含"
+  users ||--o{ user_memory : "维护"
+  chat_sessions ||--o{ user_memory : "提取来源"
+  knowledge_documents ||--o{ knowledge_sections : "父块"
+  knowledge_documents ||--o{ knowledge_chunks : "子块"
+  knowledge_sections ||--o{ knowledge_chunks : "父子关联"
+  users ||--o{ interview_resumes : "上传"
+  users ||--o{ interview_prep_reports : "生成"
+  interview_resumes ||--o{ interview_prep_reports : "关联"
+  users ||--o{ interview_sessions : "进行"
+  interview_sessions ||--o{ interview_checkpoints : "thread_id 恢复"
+  users ||--o{ interview_mistake_book : "归档"
+  interview_sessions ||--o{ interview_mistake_book : "低分来源"
 ```
 
 </details>
