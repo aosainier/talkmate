@@ -8,7 +8,8 @@ ENV UV_PYTHON_DOWNLOADS=never \
     UV_LINK_MODE=copy
 COPY --from=uv /uv /usr/local/bin/uv
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev --no-install-project --no-cache
+ARG UV_HTTP_TIMEOUT=180
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --no-install-project
 
 # 运行时镜像阶段：仅拷贝虚拟环境、后端源码、MCP 服务、内置知识库与运维脚本，以非 root 用户隔离运行。
 FROM ${PYTHON_IMAGE} AS runtime

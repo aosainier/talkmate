@@ -28,3 +28,7 @@ frontend/tests/e2e/reports/
 # 编辑器
 .idea/
 .vscode/
+
+# 本地评测说明和设计笔记，知识库 Markdown 继续纳入版本管理
+/data/eval/*.md
+/docs/technical-deep-dive.md

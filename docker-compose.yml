@@ -1,4 +1,4 @@
-# 编排 FastAPI 后端与 PostgreSQL（pgvector/pgvector:pg17），数据库仅暴露在 Compose 内部网络并通过健康检查控制启动顺序。
+# 默认启动 Nginx、FastAPI 和 PostgreSQL。前端通过 /talkmate-api/ 同源访问后端。
 name: talkmate
 
 services:
@@ -36,6 +36,21 @@ services:
         exec python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-access-log
     ports:
       - "127.0.0.1:${TALKMATE_BACKEND_PORT:-8000}:8000"
+
+  frontend:
+    build: ./frontend
+    image: talkmate-frontend:local
+    depends_on:
+      backend:
+        condition: service_healthy
+        restart: true
+    ports:
+      - "127.0.0.1:${TALKMATE_WEB_PORT:-8080}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ && wget -q -O /dev/null http://127.0.0.1/talkmate-api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
 
 volumes:
   postgres_data:
