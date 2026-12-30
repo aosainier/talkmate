@@ -27,6 +27,28 @@ _RUN_LOCK = Lock()
 _TOKEN_FIELDS = ("input_tokens", "output_tokens", "total_tokens")
 
 
+def _knowledge_evidence(messages) -> list[tuple[str, dict]]:
+    """以本轮模型输入为准。引用摘要可能截断，不能据此还原工具正文。"""
+    evidence = []
+    for message in reversed(messages):
+        if isinstance(message, HumanMessage):
+            break
+        if not isinstance(message, ToolMessage) or message.name != "query_communication_knowledge":
+            continue
+        artifact = message.artifact
+        if message.status == "error" or not isinstance(artifact, dict) or artifact.get("status") != "hit":
+            continue
+        text = visible_text(message)
+        if not text.strip():
+            continue
+        doc_ids = dict.fromkeys(
+            citation["doc_id"] for citation in artifact.get("citations", [])
+            if isinstance(citation, dict) and citation.get("doc_id")
+        )
+        evidence.append((text, {"tool_call_id": message.tool_call_id, "doc_ids": list(doc_ids)}))
+    return evidence[::-1]
+
+
 class UsageCapture(BaseCallbackHandler):
     """按实际模型调用收集供应商用量，缺失或中断时保留空值。"""
 
@@ -35,10 +57,13 @@ class UsageCapture(BaseCallbackHandler):
     def __init__(self):
         self._lock = Lock()
         self._calls = {}
+        self._evidence = []
 
     def on_chat_model_start(self, serialized, messages, *, run_id, **kwargs):
         with self._lock:
             self._calls[run_id] = dict.fromkeys(_TOKEN_FIELDS)
+            # 串行单轮图最终生成后直接结束。每次替换，避免混入规划或改写阶段的输入。
+            self._evidence = _knowledge_evidence(messages[0]) if len(messages) == 1 else []
 
     def on_llm_end(self, response, *, run_id, **kwargs):
         counts = _token_counts(response)
@@ -52,7 +77,12 @@ class UsageCapture(BaseCallbackHandler):
     def summary(self) -> dict:
         with self._lock:
             calls = list(self._calls.values())
-        result = {"llm_calls": len(calls)}
+            evidence = self._evidence
+        result = {
+            "llm_calls": len(calls),
+            "evidence": [text for text, _ in evidence],
+            "evidence_sources": [source for _, source in evidence],
+        }
         for key in _TOKEN_FIELDS:
             values = [call[key] for call in calls]
             result[key] = sum(values) if all(type(value) is int and value >= 0 for value in values) else None

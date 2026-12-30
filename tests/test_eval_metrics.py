@@ -49,6 +49,38 @@ def test_citations_routes_and_tool_accuracy_have_separate_denominators():
     assert result["tool_accuracy"] == {"value": 1, "observed": 2, "eligible": 3}
 
 
+def test_tool_counts_preserve_set_accuracy_and_count_each_execution_per_sample():
+    samples = [_sample("a", tools=["A", "B"]), _sample("b", tools=["A"]), _sample("c")]
+    result = summarize(samples, {
+        "a": {"tool_calls": ["A", "B", "A", "A"], "tool_errors": ["A", "A"], "error": "tool_error"},
+        "b": {"tool_calls": ["A", "A"], "tool_errors": []},
+        "c": {"tool_calls": [], "tool_errors": []},
+    })
+    assert result["tool_accuracy"] == {"value": 1, "observed": 3, "eligible": 3}
+    assert result["tool_failure_count"] == {"value": 2, "observed": 3, "eligible": 3}
+    assert result["tool_repeat_count"] == {"value": 3, "observed": 3, "eligible": 3}
+    assert result["error_count"] == 1
+    report = render_markdown({"实验组": result})
+    assert "| 工具执行失败次数 | 2 (3/3) |" in report
+    assert "| 工具重复调用次数 | 3 (3/3) |" in report
+
+
+def test_tool_counts_distinguish_missing_from_empty_and_include_unexpected_calls():
+    samples = [_sample(key) for key in "abcd"]
+    result = summarize(samples, {
+        "a": {"tool_calls": ["extra", "extra"], "error": "rerank_fallback"},
+        "b": {"tool_calls": [], "tool_errors": []},
+        "c": {"tool_calls": None, "tool_errors": None},
+    })
+    assert result["tool_accuracy"] == {"value": 0.5, "observed": 2, "eligible": 4}
+    assert result["tool_failure_count"] == {"value": 0, "observed": 1, "eligible": 4}
+    assert result["tool_repeat_count"] == {"value": 1, "observed": 2, "eligible": 4}
+    missing = summarize(samples, {})
+    report = render_markdown({"部分": result, "缺测": missing})
+    assert "| 工具执行失败次数 | 0 (1/4) | — (0/4) |" in report
+    assert "| 工具重复调用次数 | 1 (2/4) | — (0/4) |" in report
+
+
 def test_latency_uses_nearest_rank_and_token_coverage_is_independent():
     samples = [_sample(str(index)) for index in range(1, 21)]
     rows = {str(index): {"latency_ms": index * 5} for index in range(1, 21)}

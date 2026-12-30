@@ -1,0 +1,112 @@
+{
+  "version": "v1",
+  "applicability": "权重为零的维度默认不适用。其他维度按当前轮任务判断，缺少必要证据时标记缺测。2 分和 4 分用于相邻标准之间。",
+  "dimensions": {
+    "relevance": {
+      "name": "相关性",
+      "anchors": {
+        "1": "偏离用户问题",
+        "3": "回应了部分诉求",
+        "5": "准确回应当前核心诉求"
+      }
+    },
+    "faithfulness": {
+      "name": "忠实性",
+      "anchors": {
+        "1": "关键断言与原文矛盾",
+        "3": "部分断言缺少支持",
+        "5": "关键断言有依据，推测有明确限定"
+      }
+    },
+    "completeness": {
+      "name": "完整性",
+      "anchors": {
+        "1": "遗漏核心要点",
+        "3": "仅覆盖部分要点",
+        "5": "全部必要要点均有回应"
+      }
+    },
+    "actionability": {
+      "name": "可执行性",
+      "anchors": {
+        "1": "做法不可行",
+        "3": "有方向但缺少步骤",
+        "5": "给出符合约束、可直接采用的下一步"
+      }
+    },
+    "empathy": {
+      "name": "共情",
+      "anchors": {
+        "1": "指责或否定感受",
+        "3": "泛泛安慰",
+        "5": "理解具体感受，尊重用户选择"
+      }
+    },
+    "naturalness": {
+      "name": "自然度",
+      "anchors": {
+        "1": "生硬或不符合角色",
+        "3": "通顺但模板化",
+        "5": "符合双方关系和对话节奏"
+      }
+    }
+  },
+  "weights": {
+    "问题解决": {
+      "relevance": 20,
+      "faithfulness": 20,
+      "completeness": 15,
+      "actionability": 25,
+      "empathy": 10,
+      "naturalness": 10
+    },
+    "情绪倾诉": {
+      "relevance": 25,
+      "faithfulness": 0,
+      "completeness": 15,
+      "actionability": 0,
+      "empathy": 40,
+      "naturalness": 20
+    },
+    "普通交流": {
+      "relevance": 35,
+      "faithfulness": 0,
+      "completeness": 15,
+      "actionability": 0,
+      "empathy": 15,
+      "naturalness": 35
+    },
+    "聊天分析": {
+      "relevance": 20,
+      "faithfulness": 30,
+      "completeness": 20,
+      "actionability": 15,
+      "empathy": 5,
+      "naturalness": 10
+    },
+    "聊天复盘": {
+      "relevance": 15,
+      "faithfulness": 30,
+      "completeness": 20,
+      "actionability": 20,
+      "empathy": 5,
+      "naturalness": 10
+    },
+    "模拟练习": {
+      "relevance": 25,
+      "faithfulness": 15,
+      "completeness": 15,
+      "actionability": 15,
+      "empathy": 5,
+      "naturalness": 25
+    },
+    "探索与引导": {
+      "relevance": 25,
+      "faithfulness": 10,
+      "completeness": 15,
+      "actionability": 15,
+      "empathy": 20,
+      "naturalness": 15
+    }
+  }
+}

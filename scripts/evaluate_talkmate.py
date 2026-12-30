@@ -7,7 +7,6 @@ import asyncio
 import json
 import sys
 from contextlib import nullcontext
-from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
 
@@ -18,24 +17,14 @@ from app.rag.loader import load_directory
 from app.rag import reranker
 from scripts.eval_chat import evaluate_chat
 from scripts.eval_metrics import render_markdown, summarize
+from scripts.eval_quality import score_results
+from scripts.eval_quality_report import QUALITY_FILES, mock_judge, write_judged_results
 from scripts.eval_retrieval import VARIANTS, isolated_index, retrieve
-from scripts.verify_eval_dataset import DATASET_DIR, verify
+from scripts.verify_eval_dataset import DATASET_DIR, dataset_sha256, select_samples, verify
 
 FULL = VARIANTS[-1]
 ROUTES = "纯路由样本"
 LABELS = dict(zip(VARIANTS, ("普通向量", "父子切片", "混合检索", "混合 + 重排 + 改写"), strict=True))
-
-
-def select_samples(samples: list[dict], limit: int | None) -> list[dict]:
-    if limit is None:
-        return samples
-    by_intent = {}
-    for sample in samples:
-        by_intent.setdefault(sample["expected_intent"], []).append(sample)
-    selected = []
-    for index in range(limit):
-        selected.extend(group[index] for group in by_intent.values() if index < len(group))
-    return selected
 
 
 def run_retrieval(sample: dict, variant: str) -> dict:
@@ -104,6 +93,11 @@ def write_results(output: Path, metadata: dict, samples: list[dict], results: di
 
 
 async def run(args) -> int:
+    client = mock_judge
+    if args.judge == "deepseek":
+        from scripts.eval_deepseek import DeepSeekJudge
+
+        client = DeepSeekJudge(get_settings())
     samples = select_samples(verify(DATASET_DIR, {doc.doc_id for doc in load_directory()}), args.limit_per_intent)
     if args.routes_only:
         samples = [sample for sample in samples if not sample["relevant_doc_ids"]]
@@ -128,7 +122,7 @@ async def run(args) -> int:
             "mode": args.mode,
             "llm_model": settings.active_model,
             "reranker": settings.rag_rerank_model if FULL in variants else None,
-            "dataset_sha256": sha256(json.dumps(samples, ensure_ascii=False, sort_keys=True).encode()).hexdigest(),
+            "dataset_sha256": dataset_sha256(samples),
         }
         if args.resume:
             previous = json.loads((args.output / "results.json").read_text(encoding="utf-8"))
@@ -164,13 +158,23 @@ async def run(args) -> int:
                         print(f"{sample['id']} {group} 对话失败：{type(exc).__name__}", file=sys.stderr, flush=True)
             write_results(args.output, metadata, samples, results)
             print(f"{sample['id']} {position + 1}/{len(samples)}", flush=True)
-    return int(any(row.get("error") for rows in results.values() for row in rows.values()))
+    failed = any(row.get("error") for rows in results.values() for row in rows.values())
+    # write_results 会反复写入进度。等全部组落盘并释放索引后，再统一评分一次。
+    if args.judge:
+        quality = await score_results(
+            args.output / "results.json", client=client, sample_ids=[sample["id"] for sample in samples],
+        )
+        write_judged_results(quality, args.output, client, real=args.judge == "deepseek")
+        failed = failed or any(row.get("error") for rows in quality["samples"].values() for row in rows.values())
+    return int(failed)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="报告和原始指标的输出目录")
     parser.add_argument("--mode", choices=("retrieval", "chat", "both"), default="both")
+    parser.add_argument("--judge", nargs="?", const="mock", choices=("mock", "deepseek"),
+                        help="仅 chat/both，单独使用为模拟评分，deepseek 额外调用真实裁判并可能收费")
     parser.add_argument("--variant", choices=VARIANTS, action="append")
     parser.add_argument("--resume", action="store_true", help="从原输出目录继续未完成的检索评测")
     parser.add_argument("--low-memory-rerank", action="store_true", help="BGE 使用 2 线程，每批 1 个候选")
@@ -181,6 +185,8 @@ def main() -> int:
         "--retrieval-samples-only", action="store_true", help="只使用 60 条知识检索样本，可与 --mode chat 组合",
     )
     args = parser.parse_args()
+    if args.judge and args.mode == "retrieval":
+        parser.error("--judge 仅用于 chat 或 both 模式")
     if args.limit_per_intent is not None and args.limit_per_intent < 1:
         parser.error("--limit-per-intent 必须大于零")
     if args.variant and len(args.variant) != len(set(args.variant)):
@@ -191,6 +197,8 @@ def main() -> int:
         parser.error("--resume 需要检索模式和已有 results.json")
     if not args.resume and any((args.output / name).exists() for name in ("report.md", "results.json")):
         parser.error("请指定新的输出目录，避免覆盖之前的结果")
+    if args.judge and any((args.output / name).exists() for name in QUALITY_FILES):
+        parser.error("质量报告已存在，请指定新的输出目录")
     try:
         if not args.low_memory_rerank:
             return asyncio.run(run(args))

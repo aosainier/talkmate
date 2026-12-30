@@ -8,7 +8,10 @@
 5. 路由函数本身的防御性（缺失/未知意图 -> 普通交流）。
 """
 
-from langchain_core.messages import HumanMessage
+import json
+from pathlib import Path
+
+from langchain_core.messages import AIMessage, HumanMessage
 
 from app.agent.intent import (
     INTENT_EMOTIONAL,
@@ -16,8 +19,39 @@ from app.agent.intent import (
     INTENT_NORMAL,
     INTENT_SIMULATION,
     IntentResult,
+    _intent_messages,
 )
 from app.agent.nodes import route_by_intent
+
+
+def test_followup_intent_receives_previous_user_background():
+    dataset = Path(__file__).resolve().parents[1] / "data/eval"
+    missing = []
+    for filename in ("retrieval-social.json", "retrieval-professional.json"):
+        for sample in json.loads((dataset / filename).read_text(encoding="utf-8")):
+            if not sample["history"]:
+                continue
+            history = sample["history"]
+            previous = history[-2]["content"]
+            messages = [HumanMessage(content=previous), AIMessage(content=history[-1]["content"]),
+                        HumanMessage(content=sample["user_query"])]
+            prompt = _intent_messages(messages, None)[-1].content
+            if previous not in prompt or not prompt.endswith(sample["user_query"]):
+                missing.append(sample["id"])
+    assert not missing
+
+
+def test_intent_background_is_bounded_and_excludes_assistant_and_older_turns():
+    messages = [
+        HumanMessage(content="较早的话题"), AIMessage(content="旧回复"),
+        HumanMessage(content="背景" * 150 + "多余内容"), AIMessage(content="助手推测"),
+        HumanMessage(content="那现在怎么办？"),
+    ]
+    prompt = _intent_messages(messages, None)[-1].content
+    assert "背景" * 150 in prompt
+    assert all(text not in prompt for text in ("较早的话题", "助手推测", "多余内容"))
+    assert _intent_messages(messages[-1:], None)[-1].content == messages[-1].content
+    assert _intent_messages(messages, {"mode": "coach"})[-1].content == messages[-1].content
 
 
 def _cfg(thread: str) -> dict:

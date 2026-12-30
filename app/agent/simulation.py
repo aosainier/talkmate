@@ -30,36 +30,42 @@ PRESET_SCENARIOS = {
         "persona": "聚会上刚认识的同学小雅，态度友好但还不熟，需要靠合适的话题慢慢打开",
         "user_role": "你自己（聚会上想认识她的男生）",
         "goal": "自然开启对话，并让对话至少延续几个来回",
+        "opening_line": "你好，我叫小雅。你也是第一次来参加他们的聚会吗？",
     },
     "刚加微信开启聊天": {
         "scenario": "你们刚加上微信，还没有说过几句话，你想开启一段不会尴尬的聊天。",
         "persona": "刚加上微信的女生小雨，礼貌但被动，回复简短，等你带起话题",
         "user_role": "你自己（刚加上微信的一方）",
         "goal": "开场不尬，让对方愿意接话",
+        "opening_line": "嗨，我是小雨，刚通过你的好友申请。",
     },
     "应对对方冷淡回复": {
         "scenario": "聊了一阵子，对方的回复越来越短、越来越冷淡，你需要得体地继续或收尾。",
         "persona": "最近回复变冷淡的女生小琪，哦/嗯式回复，偶尔不接话",
         "user_role": "你自己（想挽回对话气氛的一方）",
         "goal": "不纠缠、不讨好，得体地应对冷淡",
+        "opening_line": "嗯，最近有点忙。",
     },
     "延续话题": {
         "scenario": "你们聊到了一个双方都有兴趣的话题，你想把话题自然延续下去。",
         "persona": "聊天对象小婷，对话题有回应但不会主动展开，等你延伸",
         "user_role": "你自己（想把话题聊下去的一方）",
         "goal": "把一个话题聊深，而不是频繁换话题",
+        "opening_line": "你也喜欢逛旧书店啊？我上周刚发现一家很有意思的。",
     },
     "回应对方的情绪": {
         "scenario": "聊天中对方提到今天过得很糟、情绪低落，你要接住她的情绪。",
         "persona": "今天心情不好的女生小柔，愿意倾诉但讨厌被说教",
         "user_role": "你自己（她的朋友，想安慰她）",
         "goal": "先接住情绪，不给未经请求的建议",
+        "opening_line": "今天过得好糟。忙了一整天，最后还是被说做得不够好。",
     },
     "自然表达好感": {
         "scenario": "你们已经聊熟了，氛围不错，你想自然地表达一点好感，不吓到对方。",
         "persona": "和你聊得很来的女生小娜，对你印象不错但对表白式突袭敏感",
         "user_role": "你自己（想推进关系的一方）",
         "goal": "表达好感而不给对方压力",
+        "opening_line": "跟你聊天总觉得时间过得好快，刚才还以为只聊了十分钟呢。",
     },
 }
 
@@ -82,14 +88,11 @@ _MIN_REVIEW_MESSAGES = 4
 _TRANSCRIPT_LIMIT = 30
 
 # 面向用户的程序文案（确定性内容由程序控制，约束 #6；节点直接引用）
+_MENU_OPTIONS = {str(i): name for i, name in enumerate(PRESET_SCENARIOS, 1)}
+_MENU_HEADER = "可以练哪一段？挑一个预设场景（回复序号或名称）："
+_MENU_LIST = "\n".join(f"{key}. {name}" for key, name in _MENU_OPTIONS.items())
 SCENARIO_MENU = (
-    "可以练哪一段？挑一个预设场景（回复序号或名称）：\n"
-    "1. 初次认识女生\n"
-    "2. 刚加微信开启聊天\n"
-    "3. 应对对方冷淡回复\n"
-    "4. 延续话题\n"
-    "5. 回应对方的情绪\n"
-    "6. 自然表达好感\n"
+    f"{_MENU_HEADER}\n{_MENU_LIST}\n"
     "也可以直接描述你想要的自定义场景：背景、对方是谁、想练什么（比如"
     "「明天要找导师沟通毕设延期，我很紧张」）。"
 )
@@ -192,6 +195,18 @@ def _last_user_text(messages: list) -> str:
         if isinstance(message, HumanMessage):
             return _content_text(message)
     return ""
+
+
+def selected_preset(messages: list) -> str | None:
+    """仅解析紧跟本程序菜单的选择，避免把普通数字或自定义描述当成预设。"""
+    if len(messages) < 2 or not isinstance(messages[-2], AIMessage) or not isinstance(messages[-1], HumanMessage):
+        return None
+    menu, reply = messages[-2].content, messages[-1].content
+    if not isinstance(menu, str) or not isinstance(reply, str) or not menu.startswith(f"{_MENU_HEADER}\n{_MENU_LIST}"):
+        return None
+    choice = reply.strip().rstrip("!！。？?~～ ").strip()
+    name = _MENU_OPTIONS.get(choice, choice)
+    return name if name in PRESET_SCENARIOS else None
 
 
 def _match_preset(text: str) -> str | None:

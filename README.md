@@ -175,9 +175,34 @@ uv run --locked python -m scripts.evaluate_talkmate --mode retrieval --variant b
 
 </details>
 
+### Agent 回答质量评测
+
+[评测工具](scripts/eval_quality.py)按七种意图分别配置[六维评分权重](data/eval/rubrics/v1.json)，评估相关性、忠实性、完整性、可执行性、共情和自然度。报告保留回复、生成时可见的检索证据和逐项判分理由。缺测单列，禁项命中进入复核。
+
+<details>
+<summary>离线验证与已有回复重评</summary>
+
+以下命令使用内置样本和合成分数验证数据、校准和版本对比流程，无需模型密钥。合成结果仅用于检查程序逻辑。
+
+```sh
+uv run --locked python -m scripts.verify_eval_dataset
+uv run --locked python -m scripts.eval_calibration --simulate --output eval-demo.local/calibration.json
+uv run --locked python -m scripts.eval_baseline --simulate --output eval-demo.local/comparison.json
+```
+
+已有对话评测的 `results.json` 时，可复用回复和证据。以下命令默认使用模拟裁判，生成 `quality.json` 和 `quality-report.md`。每次使用新的输出目录，自定义子集需用 `--sample-ids` 提供原顺序的 ID 数组文件。
+
+```sh
+uv run --locked python -m scripts.eval_quality --input eval-chat.local/results.json --output eval-quality.local
+```
+
+显式加上 `--judge deepseek` 会将问题、历史、回复和证据发送至配置的模型服务，并产生费用。仅使用已获授权的数据，密钥放在本地 `.env`。重新生成回复会另行调用业务模型。
+
+</details>
+
 ### 对话路由、性能与自动化基线
 
-- **流式路由与消耗**（`deepseek-v4.1-flash`，`temperature=0`，48 条虚构消息覆盖 6 种意图，检索固定返回空结果）：意图路由准确率 **48/48（100%）** · 工具调用准确率 **48/48（100%）** · TTFT P50 **2.74s** · 总延迟 P95 **11.21s** · 平均用量 **784.21 Token**。
+- **流式路由与消耗（历史实测）**（`deepseek-v4.1-flash`，`temperature=0`，48 条虚构消息覆盖 6 种意图，检索固定返回空结果）：意图路由准确率 **48/48（100%）** · 工具调用准确率 **48/48（100%）** · TTFT P50 **2.74s** · 总延迟 P95 **11.21s** · 平均用量 **784.21 Token**。本次引导和分析策略更新后尚未复测。可运行 `uv run --locked python -m scripts.evaluate_talkmate --mode chat --routes-only --output eval-routes.local` 复测，会产生模型费用。
 - **链路开销控制**：无记忆普通聊天单轮串行 LLM 调用 ≤ **2 次**、数据库连接获取 ≤ **2 次**、同主题检索零重复向量化；模拟练习继续轮次由程序规则判定动作、零额外意图判断调用。
 - **前端 Lighthouse 移动端基线**（生产构建 `/login`，Lighthouse 12.8.2）：性能 **100** · 无障碍 **100** · 最佳实践 **96**（FCP `1.3s` · LCP `1.6s` · TBT `10ms` · CLS `0`）。
 - **自动化 CI 与离线验收**：[GitHub Actions](.github/workflows/ci.yml) 在每次 Push/PR 自动运行 `pytest`、离线端到端验收（隔离临时 PostgreSQL Schema + 阻断外网）、前端 `eslint`、`vue-tsc`、`vitest`、生产/演示双构建与 Docker Compose 配置校验。
@@ -289,4 +314,4 @@ npm --prefix frontend test
 
 ## 许可证
 
-代码采用 [MIT 许可证](LICENSE)。演示使用虚构数据。请仅上传已获授权的内容。
+代码采用 [MIT 许可证](LICENSE)。演示与评测使用虚构数据，仓库不包含真实用户记录。界面截图与动图用于展示本项目，第三方资源的权利归原作者所有。

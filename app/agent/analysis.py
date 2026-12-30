@@ -105,14 +105,22 @@ _FEASIBILITY_PROMPT = """你是 TalkMate 的分析预处理模块。先判断用
    一次问齐关键点的追问（如"这段对话里你是哪一位？和对方是什么关系、大概在聊什么？"）；
 3. 无法判断来源时：有历史消息就选 talkmate_session，否则选 external_chat。"""
 
-_ANALYSIS_RULES = """硬性规则：
+_ANALYSIS_GUIDANCE = """先核对说话人与用户身份，围绕用户说过的话分析。身份不明时不代入任何一方。
+原话用引号并标明说话人，逐字短引。客观观察保留明确表态，包括自述感受、拒绝和已报告的事实。
+涉及请求或约定时，保留否定、条件和时间所修饰的动作，区分告知进度、确认意向和完成任务。
+有时间节点或备选动作时，说明它们怎样帮助双方衔接。对含义不明的简短应答，只描述实际回复，
+不据此判断动机、情绪、完成把握或额外承诺。无依据的推测即使加上“可能”也省略。
+材料允许且符合用户要求时，给一句用户能直接发送的自然话术，明确标为建议，和原话分开。
+沿用用户的立场、关系与约定，不替任何人增加承诺。进度未明时可具体询问当前进展。"""
+
+_ANALYSIS_RULES = f"""仅用于生成分析：
+{_ANALYSIS_GUIDANCE}
 1. 从六个维度中挑选材料里有依据的分析：表达清晰度、话题延续能力、情绪理解与回应、
    双向交流能力、沟通分寸、尊重与边界意识；没有依据的维度直接省略，不要凑数；
-2. 每条 finding 的 evidence 必须是对话中的客观行为或简短原话引用，observation 是基于该依据的分析；
-3. 只描述可观察的表达行为；对动机、对方想法的猜测一律放进 subjective_inferences，
-   并写成"可能"的语气；不得断言对方的真实想法；
-4. 以粘贴材料/发言中的用户为分析主体；对方的话只用于参考（other_party_notes）；
-5. strengths / improvements 各 1~3 条，必须引用具体行为；
+2. evidence 放说话人和原话短引，只有行为线索时明确标为概述。observation 仅写据此可核实的表达行为；
+3. subjective_inferences 默认留空。只有确有文字线索且有助于回答时，才单列可能的沟通效果和依据；
+4. other_party_notes 只记录对方实际回应和仍未确认的信息；
+5. strengths / improvements 各 1~3 条，紧扣具体行为。前者说明做法的作用，后者优先给出上述话术并简述用途；
 6. limited=true（有限分析）时，在 limitations 列出本次分析无法覆盖的方面；
 7. focused_topic 仅当用户指定了聚焦的具体问题时填写。
 语气温和自然，不批评指责，不评价人格与个人价值。"""
@@ -127,9 +135,10 @@ analysis.subject 与顶层 subject 一致，analysis.limited 填 false。
 生成分析时遵守以下要求：
 {_ANALYSIS_RULES}"""
 
-_DEGRADED_PROMPT = """用户请求沟通表现分析，但结构化分析暂时不可用。
-请基于对话材料写一段简短分析：概括用户表达上的两三个具体特点（引用原话），
-再给一条温和的改进建议。明确说明这只是基于有限材料的初步观察，不做能力评价。"""
+_DEGRADED_PROMPT = f"""用户请求沟通表现分析，但结构化分析暂时不可用。
+{_ANALYSIS_GUIDANCE}
+简短分开写原话、可观察的事实和建议，省略主观推测。
+明确说明这只是基于有限材料的初步观察，不做能力评价。"""
 
 
 def build_chat_transcript(messages: list, *, limit: int | None = None) -> str:
@@ -241,7 +250,7 @@ def format_analysis(analysis: ChatAnalysis) -> str:
     if analysis.findings:
         lines += ["—— 客观观察 ——"]
         for finding in analysis.findings:
-            lines += [f"【{finding.dimension}】{finding.observation}", f"  依据：{finding.evidence}", ""]
+            lines += [f"【{finding.dimension}】依据：{finding.evidence}", f"  观察：{finding.observation}", ""]
     else:
         lines += ["材料里没有找到足够依据的维度，以下仅是有限的观察。", ""]
     if analysis.strengths:

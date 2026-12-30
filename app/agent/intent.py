@@ -18,10 +18,10 @@
 
 from typing import Literal
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
-from app.agent.simulation import MODE_COACH
+from app.agent.simulation import MODE_COACH, selected_preset
 from app.core.llm import get_llm, without_thinking_for_simple_request
 
 # ---- 七种意图（REQ-02）。用中文值：与需求文档一致，模型输出更稳定 ----
@@ -89,12 +89,12 @@ INTENT_TO_NODE = {
 
 # 置信度低于该值时视为"用户表达模糊"，改走引导流程
 _CONFIDENCE_THRESHOLD = 0.5
+_PRIOR_USER_LIMIT = 300
 
 
 def _intent_messages(messages: list, active_simulation: dict | None) -> list:
-    last_human = next(
-        (m for m in reversed(messages) if isinstance(m, HumanMessage)), None
-    )
+    users = (m for m in reversed(messages) if isinstance(m, HumanMessage))
+    last_human = next(users, None)
     content = getattr(last_human, "content", None)
     # 边界：没有人类消息或内容为空，不值得调模型
     if not isinstance(content, str) or not content.strip():
@@ -108,6 +108,12 @@ def _intent_messages(messages: list, active_simulation: dict | None) -> list:
             persona=active_simulation.get("persona", ""),
             mode_label="教练模式" if mode == MODE_COACH else "沉浸模式",
         )
+    else:
+        # 只补充最近一条用户原话，避免把助手的推测当成已知事实。
+        previous = getattr(next(users, None), "content", None)
+        if isinstance(previous, str) and previous.strip():
+            system_prompt += "\n只判断本轮意图。上轮原话仅用于理解指代和补充相关背景，换话题时忽略。"
+            content = f"【上轮用户原话】\n{previous.strip()[:_PRIOR_USER_LIMIT]}\n\n【本轮用户原话】\n{content}"
 
     return [SystemMessage(content=system_prompt), HumanMessage(content=content)]
 
@@ -132,7 +138,6 @@ def _normalize_intent(result: IntentResult | None) -> IntentResult:
 _GREETING_INPUTS = frozenset({
     "你好", "您好", "嗨", "哈喽", "早上好", "下午好", "晚上好", "hi", "hello", "hey", "在吗",
 })
-_MENU_CHOICE_INPUTS = frozenset({"1", "2", "3", "4", "5", "6"})
 _ACTIVE_SIMULATION_REVIEW_INPUTS = frozenset({
     "帮我复盘这次聊天", "帮我复盘", "复盘这次聊天", "总结一下这次聊天",
 })
@@ -191,11 +196,8 @@ def fast_classify_intent(
     if normalized in _GREETING_INPUTS:
         return IntentResult(intent=INTENT_NORMAL, confidence=1, reason="日常问候")
 
-    if len(messages) >= 2 and isinstance(messages[-2], AIMessage) and "挑一个预设场景" in str(messages[-2].content):
-        from app.agent.simulation import PRESET_SCENARIOS
-
-        if normalized in _MENU_CHOICE_INPUTS or cleaned in PRESET_SCENARIOS:
-            return IntentResult(intent=INTENT_SIMULATION, confidence=1, reason="选择模拟场景")
+    if selected_preset(messages):
+        return IntentResult(intent=INTENT_SIMULATION, confidence=1, reason="选择模拟场景")
 
     if normalized in _REVIEW_INPUTS:
         return IntentResult(intent=INTENT_CHAT_REVIEW, confidence=1, reason="显式复盘请求")

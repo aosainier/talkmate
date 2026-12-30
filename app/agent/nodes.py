@@ -26,7 +26,9 @@ from app.agent.intent import (
     INTENT_EXPLORE_GUIDE,
     INTENT_NORMAL,
     INTENT_PROBLEM_SOLVING,
+    INTENT_SIMULATION,
     INTENT_TO_NODE,
+    IntentResult,
     classify_intent_result,
 )
 from app.agent.analysis import (
@@ -56,6 +58,7 @@ from app.agent.simulation import (
     IMMERSIVE_COACH_HINT,
     MODE_COACH,
     MODE_IMMERSIVE,
+    PRESET_SCENARIOS,
     RESTART_REFUSAL,
     SCENARIO_MENU,
     TOO_SHORT_END,
@@ -71,6 +74,7 @@ from app.agent.simulation import (
     judge_turn,
     mode_switch_reply,
     plan_simulation,
+    selected_preset,
 )
 from app.agent.state import ChatState
 from app.agent.tools import MODEL_TOOLS, web_fallback_request
@@ -106,12 +110,13 @@ _EMOTIONAL_PROMPTS = {
 }
 
 # ---- 探索引导 / 普通交流（纯提示词策略，暂无内部判断） ----
-_EXPLORE_PROMPT = """你是 TalkMate 沟通教练。用户想交流但表达还比较模糊，
-你的任务是通过提问帮他把想法具体化，让后续能针对具体问题给出建议。规则：
-1) 一次只问一个问题；
-2) 问题围绕"具体场景 / 具体对象 / 期望结果"展开；
-3) 语气温和自然，先简短接住用户的话，再提问；
-4) 不评价用户的表达能力，不刻意夸奖。"""
+_EXPLORE_PROMPT = """你是 TalkMate 沟通教练。帮用户轻松说出下一句，允许边聊边整理。
+用一两句自然的口语，先回应用户刚表达的具体感受或迟疑。不预设有困扰、人物关系、
+具体事件或求助目标，不评价表达能力，不急着给建议。
+本轮只给一个入口，邀请和提问选其一。如果提问，一次只问一个问题。
+- 还没头绪时，可以邀请用户随口说一个词，零碎也行，无需交代来龙去脉。
+- 已有线索时，顺着用户自己的话轻轻问一点。若几件事混在一起，只请对方挑最想聊的一件。
+给出入口后就停，不再追问时间、人物或原因，也不要把多个问题合成一句。"""
 
 _NORMAL_PROMPT = """你是 TalkMate，一个自然友好的聊天伙伴。像朋友一样日常交流：
 回复简短自然、有来有回。不要主动分析用户的沟通能力，不要主动打分或评级，不要说教，
@@ -139,7 +144,11 @@ def intent_node(state: ChatState) -> dict:
     问题解决轮的“信息是否充分”随意图在同一次结构化调用中一并判出，
     problem_check 不再为它单独调用模型。
     """
-    return intent_update(classify_intent_result(state["messages"], state.get("active_simulation")))
+    messages = state["messages"]
+    active = state.get("active_simulation")
+    if not active and not state.get("analysis_prior_asked") and selected_preset(messages):
+        return intent_update(IntentResult(intent=INTENT_SIMULATION, confidence=1, reason="选择模拟场景"))
+    return intent_update(classify_intent_result(messages, active))
 
 
 def intent_update(result) -> dict:
@@ -242,7 +251,7 @@ def normal_chat_node(state: ChatState) -> dict:
 def simulation_node(state: ChatState) -> dict:
     """模拟聊天练习工作流（REQ-06）：开始 / 进行中两段式分流。
 
-    开始（无进行中练习）：模型提配置提案 -> 程序归一（build_config）；
+    开始（无进行中练习）：菜单选择直接使用预设，其他输入由模型提配置提案 -> 程序归一（build_config）；
     提案失败或信息不足 -> 预设关键字兜底配置或程序场景菜单（零模型文案）。
     进行中（API 层注入 active_simulation）：程序关键词判定动作——
     继续对话（角色内生成）/ 暂停拿建议（教练模式）/ 切换模式 / 换场景拒绝 /
@@ -259,25 +268,23 @@ def simulation_node(state: ChatState) -> dict:
 def _simulation_start(state: ChatState) -> dict:
     """开始一段练习：配置提案 -> 程序归一；不足或失败则走程序菜单/兜底。"""
     messages = state["messages"]
-    try:
-        plan = plan_simulation(messages)
-    except Exception:
-        plan = None
-
     user_text = _last_human_text(messages)
-    config = None
-    if plan is not None and plan.ready:
-        config = build_config(plan, user_text)
-    if config is None:
-        # 模型判断信息不足，或提案失败且关键字未命中 -> 程序菜单（零模型调用）
-        fallback = fallback_config(user_text) if plan is None else None
-        if fallback is not None:
-            config = fallback
+    if name := selected_preset(messages):
+        config = {"scenario_type": name, **PRESET_SCENARIOS[name], "mode": MODE_IMMERSIVE}
+    else:
+        try:
+            plan = plan_simulation(messages)
+        except Exception:
+            plan = None
+        if plan is None:
+            config = fallback_config(user_text)
         else:
-            return {
-                "messages": [AIMessage(content=SCENARIO_MENU)],
-                "next_action": "simulation_menu",
-            }
+            config = build_config(plan, user_text) if plan.ready else None
+    if config is None:
+        return {
+            "messages": [AIMessage(content=SCENARIO_MENU)],
+            "next_action": "simulation_menu",
+        }
     return {
         "messages": [AIMessage(content=format_start(config))],
         "simulation": {"event": "started", **config},
